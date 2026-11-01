@@ -45,6 +45,18 @@
     return `${mins}d`;
   }
 
+  // The dashboard route is admin-only (non-admins are redirected to /ui/beta),
+  // so hide the entry point instead of sending subscribers into a dead end.
+  function applyRoleAwareNav(role) {
+    if (String(role || '').toLowerCase() === 'admin') return;
+    document.querySelectorAll('a[href="/ui/dashboard"]').forEach(link => {
+      const item = link.closest('li') || link;
+      item.style.display = 'none';
+    });
+    const brand = document.querySelector('.bb-topbar-brand') || document.querySelector('header .font-headline-md');
+    if (brand) brand.dataset.href = '/ui/screener';
+  }
+
   async function updateSubscriptionBadge() {
     const badge = document.getElementById('sub-countdown-badge');
     if (!badge) return;
@@ -56,6 +68,7 @@
       });
       if (!res.ok) return;
       const data = await res.json();
+      applyRoleAwareNav(data.role);
       const labels = { trial: 'Deneme', pro: 'Pro', pro_plus: 'Pro+' };
       const label = labels[data.plan] || 'Deneme';
       badge.classList.remove('hidden');
@@ -195,11 +208,11 @@
       };
     });
 
-    // Brand click redirects to dashboard
+    // Brand click redirects to dashboard (admin) or screener (subscribers).
     const brand = document.querySelector('.bb-topbar-brand') || document.querySelector('header .font-headline-md');
     if (brand) {
       brand.style.cursor = 'pointer';
-      brand.onclick = () => window.location.href = '/ui/dashboard';
+      brand.onclick = () => window.location.href = brand.dataset.href || '/ui/dashboard';
     }
 
     // Show the logged-in operator email instead of the template placeholder.
@@ -244,6 +257,38 @@
     const h = Object.assign({}, extra || {});
     if (token) h['Authorization'] = 'Bearer ' + token;
     return h;
+  }
+
+  // Returns the id of the user's first watchlist, creating one on demand.
+  // Used by "İzle" / "İzleme Listeme Ekle" so those buttons persist state.
+  async function ensureWatchlistId() {
+    const headers = getAuthHeaders({ 'Content-Type': 'application/json' });
+    const listRes = await fetch('/api/watchlists', { headers });
+    if (!listRes.ok) return null;
+    const data = await listRes.json();
+    const lists = Array.isArray(data.watchlists) ? data.watchlists : [];
+    if (lists.length) return lists[0].id;
+    const createRes = await fetch('/api/watchlists', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'İzleme Listem' })
+    });
+    if (!createRes.ok) return null;
+    const created = await createRes.json();
+    return created.id ?? null;
+  }
+
+  async function addTickerToWatchlist(ticker) {
+    const code = String(ticker || '').trim().replace(/\.IS$/i, '').toUpperCase();
+    if (!code) return false;
+    const listId = await ensureWatchlistId();
+    if (!listId) return false;
+    const res = await fetch(`/api/watchlists/${listId}/items`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ ticker: code })
+    });
+    return res.ok;
   }
 
   function hydrateAllBenchmarkDisplays(benchmarks) {
@@ -333,13 +378,17 @@
       if (total !== null) {
         setText('stat-scanned', total);
         setText('stat-scanned-sub', `${total}/${total} Sembol`);
+        setText('scan-progress-summary', `${total}/${total} Tamamlandı`);
+        setText('pipeline-scored', total);
       }
       setText('stat-actionable', actionable);
       setText('stat-generated', generated);
+      if (actionable !== null) setText('pipeline-actionable', actionable);
       if (total !== null && generated !== null && total >= generated) {
         const filtered = total - generated;
         setText('stat-filtered', filtered);
         setText('stat-filtered-sub', `%${Math.round((filtered / total) * 100)} Red Oranı`);
+        setText('pipeline-filtered', filtered);
       }
       if (generated !== null) {
         setText('btn-tab-all', `Tüm Sinyaller (${generated})`);
@@ -351,13 +400,37 @@
 
       // Hydrate Market Breadth (Average RSI, Volume Ratio, Actionable Tickers)
       const breadth = (data && data.breadth) || {};
-      if (breadth.avg_rsi) setText('macro-avg-rsi', Number(breadth.avg_rsi).toFixed(1));
+      const hasAvgRsi = breadth.avg_rsi !== undefined && breadth.avg_rsi !== null;
+      setText('macro-avg-rsi', hasAvgRsi ? Number(breadth.avg_rsi).toFixed(1) : '—');
       if (breadth.rsi_status) {
         const rsiEl = document.getElementById('macro-rsi-status');
         if (rsiEl) rsiEl.innerHTML = `<span class="material-symbols-outlined text-[14px]">trending_up</span> ${escapeHtml(breadth.rsi_status)}`;
       }
       if (breadth.vol_ratio) setText('macro-vol-ratio', String(breadth.vol_ratio));
       if (breadth.actionable_summary) setText('stat-actionable-tickers', String(breadth.actionable_summary));
+
+      // RSI distribution comes from the same signal batch; show dashes when the
+      // batch carried no RSI values instead of an invented 3/76/21 split.
+      const rsiSample = Number(breadth.rsi_sample_size) || 0;
+      const rsiOversold = Number(breadth.rsi_oversold_count) || 0;
+      const rsiNeutral = Number(breadth.rsi_neutral_count) || 0;
+      const rsiOverbought = Number(breadth.rsi_overbought_count) || 0;
+      setText('rsi-dist-sample', rsiSample > 0 ? `${rsiSample} Sinyal` : '— Sinyal');
+      setText('rsi-dist-oversold', rsiSample > 0 ? rsiOversold : '—');
+      setText('rsi-dist-neutral', rsiSample > 0 ? rsiNeutral : '—');
+      setText('rsi-dist-overbought', rsiSample > 0 ? rsiOverbought : '—');
+      if (rsiSample > 0) {
+        const widthFor = (n) => (n / rsiSample) * 100;
+        const bars = [
+          ['rsi-dist-oversold-bar', rsiOversold],
+          ['rsi-dist-neutral-bar', rsiNeutral],
+          ['rsi-dist-overbought-bar', rsiOverbought]
+        ];
+        bars.forEach(([id, n]) => {
+          const el = document.getElementById(id);
+          if (el) el.style.width = widthFor(n).toFixed(1) + '%';
+        });
+      }
 
       // Hydrate Live Benchmarks (XU100, XU030, USD/TRY, BIST_VOL)
       const benchmarks = (data && data.benchmarks) || {};
@@ -413,7 +486,17 @@
     const container = document.getElementById('radarOpportunitiesContainer');
     if (!container || !signals || !signals.length) return;
     const sorted = [...signals].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
-    const topSignals = sorted.slice(0, 3);
+    // One card per ticker: the same symbol can appear multiple times in the
+    // latest signal batch and used to fill the radar with duplicates.
+    const seen = new Set();
+    const topSignals = [];
+    for (const sig of sorted) {
+      const key = String(sig.ticker || '').toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      topSignals.push(sig);
+      if (topSignals.length === 3) break;
+    }
     container.innerHTML = topSignals.map(renderOpportunityCard).join('');
   }
   function escapeHtml(value) {
@@ -573,7 +656,51 @@
     const tabAll = document.getElementById('btn-tab-all');
     const tabBuy = document.getElementById('btn-tab-buy');
     const tabSell = document.getElementById('btn-tab-sell');
-    const tableRows = document.querySelectorAll('tbody tr');
+    const pageIndicator = document.getElementById('page-indicator');
+    const pageSize = 7;
+    let currentPage = 1;
+    let activeSignalFilter = 'all';
+
+    function allRows() {
+      return Array.from(document.querySelectorAll('#signalsTableBody tr'));
+    }
+
+    // Rows rendered by renderSignalRow() carry data-type="buy|sell|hold".
+    // Never substring-match the row text: tickers such as TRALT/HALKB contain
+    // "AL" and would be misclassified as buy signals.
+    function rowMatchesFilter(row, type) {
+      if (type === 'all') return true;
+      const declared = (row.dataset && row.dataset.type) || '';
+      if (declared) return declared === type;
+      return false;
+    }
+
+    function filteredRows() {
+      return allRows().filter(row => rowMatchesFilter(row, activeSignalFilter));
+    }
+
+    function totalPages() {
+      return Math.max(1, Math.ceil(filteredRows().length / pageSize));
+    }
+
+    function updatePager() {
+      if (pageIndicator) pageIndicator.textContent = `${currentPage} / ${totalPages()}`;
+      if (prevBtn) prevBtn.disabled = currentPage <= 1;
+      if (nextBtn) nextBtn.disabled = currentPage >= totalPages();
+    }
+
+    function renderPage(p) {
+      const rows = filteredRows();
+      const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+      currentPage = Math.min(Math.max(1, p), pages);
+      const start = (currentPage - 1) * pageSize;
+      const end = start + pageSize;
+      // Pagination is the single owner of row visibility; filters only change
+      // which rows are in the working set.
+      allRows().forEach(row => { row.style.display = 'none'; });
+      rows.slice(start, end).forEach(row => { row.style.display = ''; });
+      updatePager();
+    }
 
     function applySignalFilter(type) {
       [tabAll, tabBuy, tabSell].forEach(t => {
@@ -586,17 +713,10 @@
         activeTab.className = "px-space-xs py-space-3xs rounded-full font-label-caps text-label-caps transition-all text-on-primary bg-primary-container font-semibold shadow-[0_0_12px_rgba(16,185,129,0.3)]";
       }
 
-      tableRows.forEach(row => {
-        const text = row.innerText.toUpperCase();
-        if (type === 'buy') {
-          row.style.display = text.includes('AL') ? '' : 'none';
-        } else if (type === 'sell') {
-          row.style.display = text.includes('SAT') ? '' : 'none';
-        } else {
-          row.style.display = '';
-        }
-      });
-      showToast(`${type === 'buy' ? 'Alış' : type === 'sell' ? 'Satış' : 'Tüm'} sinyaller filtrelendi.`, 'info', 1200);
+      activeSignalFilter = type;
+      renderPage(1);
+      const shown = filteredRows().length;
+      showToast(`${type === 'buy' ? 'Alış' : type === 'sell' ? 'Satış' : 'Tüm'} sinyaller filtrelendi (${shown}).`, 'info', 1200);
     }
 
     if (tabAll) tabAll.onclick = () => applySignalFilter('all');
@@ -606,32 +726,8 @@
     // Table pagination buttons
     const prevBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Önceki'));
     const nextBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Sonraki'));
-    const pageIndicator = document.getElementById('page-indicator');
-    const pageSize = 7;
-    let currentPage = 1;
 
-    function totalPages() {
-      return Math.max(1, Math.ceil(tableRows.length / pageSize));
-    }
-
-    function updatePager() {
-      if (pageIndicator) pageIndicator.textContent = `${currentPage} / ${totalPages()}`;
-      if (prevBtn) prevBtn.disabled = currentPage <= 1;
-      if (nextBtn) nextBtn.disabled = currentPage >= totalPages();
-    }
-
-    function renderPage(p) {
-      currentPage = Math.min(Math.max(1, p), totalPages());
-      tableRows.forEach((r, idx) => {
-        const start = (currentPage - 1) * pageSize;
-        const end = start + pageSize;
-        r.style.display = (idx >= start && idx < end) ? '' : 'none';
-      });
-      updatePager();
-      showToast(`Sayfa ${currentPage} gösteriliyor.`, 'info', 1000);
-    }
-
-    if (prevBtn || nextBtn) updatePager();
+    if (prevBtn || nextBtn) renderPage(1);
     if (prevBtn) prevBtn.onclick = () => { if (currentPage > 1) renderPage(currentPage - 1); };
     if (nextBtn) nextBtn.onclick = () => { if (currentPage < totalPages()) renderPage(currentPage + 1); };
   }
@@ -789,10 +885,20 @@
 
     const close = Number(snap.close);
     const price = Number.isFinite(close) && close > 0 ? close : positiveOrNaN(fallback.price);
+    // A card's stored stop/target can come from a pre-split signal row while
+    // `close` is the live post-split price. Guard the fallback so the detail
+    // panel never renders a nonsensical % distance (e.g. +84% stop loss).
+    const plausible = (v) => {
+      const n = positiveOrNaN(v);
+      if (!Number.isFinite(n)) return NaN;
+      if (!Number.isFinite(price) || price <= 0) return n;
+      const ratio = n / price;
+      return ratio >= 0.5 && ratio <= 1.5 ? n : NaN;
+    };
     const scoreRaw = (sig.score !== undefined && sig.score !== null) ? sig.score : String(fallback.score || '').replace('+', '');
     const score = Math.round(Number(scoreRaw));
-    const stopVal = positiveOrNaN(sig.stop_loss) || positiveOrNaN(fallback.stop);
-    const targetVal = positiveOrNaN(sig.target) || positiveOrNaN(fallback.target);
+    const stopVal = plausible(sig.stop_loss) || plausible(fallback.stop);
+    const targetVal = plausible(sig.target) || plausible(fallback.target);
 
     const setText = (id, value) => {
       const el = document.getElementById(id);
@@ -805,6 +911,8 @@
     };
 
     if (ticker) setText('active-symbol-title', ticker);
+    if (data.name) setText('active-symbol-meta', `BIST • ${data.name}`);
+    else setText('active-symbol-meta', 'BIST');
     if (Number.isFinite(price)) setText('current-price-val', '₺' + price.toFixed(2));
     if (Number.isFinite(score)) setText('current-score-val', (score > 0 ? '+' : '') + score);
     if (Number.isFinite(stopVal)) setText('current-stop-val', '₺' + stopVal.toFixed(2));
@@ -843,6 +951,54 @@
     }
 
     renderSignalsChart(priceData, { stop: stopVal, target: targetVal });
+    renderSignalRationale(sig);
+    renderSignalFactorBars(sig);
+  }
+
+  // "Katkı Dağılımı" bars: filled only when the engine reports a breakdown.
+  function renderSignalFactorBars(sig) {
+    const factors = (sig && sig.factors) || null;
+    const apply = (key, valId, barId) => {
+      const valEl = document.getElementById(valId);
+      const barEl = document.getElementById(barId);
+      const entry = factors ? factors[key] : null;
+      const earned = entry ? Number(entry.earned ?? entry.value) : NaN;
+      const max = entry ? Number(entry.max) : NaN;
+      if (!Number.isFinite(earned) || !Number.isFinite(max) || max <= 0) {
+        if (valEl) valEl.textContent = '—';
+        if (barEl) barEl.style.width = '0%';
+        return;
+      }
+      if (valEl) valEl.textContent = `${earned > 0 ? '+' : ''}${earned} / ${max}`;
+      if (barEl) barEl.style.width = Math.min(100, Math.max(0, (earned / max) * 100)).toFixed(0) + '%';
+    };
+    apply('trend', 'trend-val', 'trend-bar');
+    apply('volume', 'volume-val', 'volume-bar');
+    apply('structure', 'struct-val', 'struct-bar');
+  }
+
+  // The "Sinyal Nedenleri & Onaylar" panel used to be static marketing copy.
+  // Render the reasons the engine actually emitted for the selected signal.
+  function renderSignalRationale(sig) {
+    const list = document.getElementById('signalsRationaleList');
+    const countEl = document.getElementById('signals-rationale-count');
+    if (!list) return;
+    const reasons = Array.isArray(sig && sig.reasons) ? sig.reasons.filter(Boolean) : [];
+    if (countEl) countEl.textContent = reasons.length ? `${reasons.length} Koşul Sağlandı` : 'Koşul Yok';
+    if (!reasons.length) {
+      list.innerHTML =
+        '<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg">' +
+        '<span class="material-symbols-outlined text-outline text-[18px] shrink-0 mt-0.5">info</span>' +
+        '<div><h4 class="font-label-code text-label-code text-on-surface font-bold">Gerekçe bildirilmedi</h4>' +
+        '<p class="font-body-sm text-body-sm text-on-surface-variant">Motor bu sinyal için ek gerekçe üretmedi.</p></div></div>';
+      return;
+    }
+    list.innerHTML = reasons.map(text =>
+      '<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg hover:bg-surface-container-high transition-colors">' +
+      '<span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>' +
+      '<div><h4 class="font-label-code text-label-code text-on-surface font-bold">' + escapeHtml(text) + '</h4>' +
+      '<p class="font-body-sm text-body-sm text-on-surface-variant">Sinyal gerekçesi teknik göstergelere dayanır; yatırım tavsiyesi değildir.</p></div></div>'
+    ).join('');
   }
 
   function renderSignalsChart(priceData, levels) {
@@ -1027,33 +1183,68 @@
       };
     });
 
-    // Watchlist toggle
+    // Watchlist toggle (persisted through /api/watchlists)
     const watchBtn = document.getElementById('watchlist-toggle-btn');
     if (watchBtn) {
-      let watched = false;
-      watchBtn.onclick = function () {
-        watched = !watched;
+      const setWatched = (watched) => {
         const icon = watched ? 'check' : 'visibility';
         const txt = watched ? 'İzleniyor' : 'İzle';
-        this.innerHTML = `<span class="material-symbols-outlined text-[18px]">${icon}</span><span id="watchlist-text">${txt}</span>`;
-        if (watched) {
-          this.className = 'bg-primary/20 text-primary px-space-sm py-space-xs rounded-lg font-label-code text-label-code flex items-center gap-1.5 transition-all shadow-sm cursor-pointer';
-          showToast('Varlık izleme listenize ve anlık bildirimlere eklendi.', 'success', 2500);
-        } else {
-          this.className = 'bg-surface-container hover:bg-surface-container-high text-tertiary px-space-sm py-space-xs rounded-lg font-label-code text-label-code flex items-center gap-1.5 transition-all shadow-sm cursor-pointer';
-          showToast('Varlık izleme listesinden çıkarıldı.', 'info', 2000);
+        watchBtn.innerHTML = `<span class="material-symbols-outlined text-[16px]">${icon}</span><span id="watchlist-text">${txt}</span>`;
+        watchBtn.className = watched
+          ? 'bg-primary/20 text-primary px-space-sm py-space-xs rounded-lg font-label-code text-label-code flex items-center gap-1.5 transition-all shadow-sm cursor-pointer'
+          : 'bg-surface-container hover:bg-surface-container-high text-tertiary px-space-sm py-space-xs rounded-lg font-label-code text-label-code flex items-center gap-1.5 transition-all shadow-sm cursor-pointer';
+        watchBtn.dataset.watched = watched ? '1' : '0';
+      };
+      setWatched(false);
+
+      watchBtn.onclick = async function () {
+        const ticker = (document.getElementById('active-symbol-title')?.innerText || '')
+          .trim().replace(/\.IS$/i, '');
+        if (!ticker) {
+          showToast('Önce bir sinyal kartı seçin.', 'warning', 2000);
+          return;
+        }
+        const watchedNow = watchBtn.dataset.watched === '1';
+        try {
+          const listId = await ensureWatchlistId();
+          if (!listId) {
+            showToast('İzleme listesine erişilemedi.', 'error', 2500);
+            return;
+          }
+          const url = watchedNow
+            ? `/api/watchlists/${listId}/items/${encodeURIComponent(ticker)}`
+            : `/api/watchlists/${listId}/items`;
+          const res = await fetch(url, {
+            method: watchedNow ? 'DELETE' : 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: watchedNow ? undefined : JSON.stringify({ ticker: ticker })
+          });
+          if (!res.ok) {
+            showToast(`İzleme listesi güncellenemedi (HTTP ${res.status}).`, 'error', 3000);
+            return;
+          }
+          setWatched(!watchedNow);
+          showToast(
+            watchedNow
+              ? `${ticker} izleme listesinden çıkarıldı.`
+              : `${ticker} izleme listenize eklendi.`,
+            watchedNow ? 'info' : 'success',
+            2500
+          );
+        } catch (err) {
+          showToast('Bağlantı hatası, lütfen tekrar deneyin.', 'error', 3000);
         }
       };
     }
 
-    // Quick execute button
-    const execBtn = document.getElementById('quick-execute-btn');
-    if (execBtn) {
-      execBtn.onclick = function () {
-        const symbol = document.getElementById('active-symbol-title')?.innerText || 'MAGEN.IS';
-        showToast(`${symbol} için AlgoLab emir iletim modülü tetiklendi (Simülasyon Modu).`, 'success', 3500);
-      };
-    }
+    // Quick execute buttons (top card action + bottom bar action)
+    document.querySelectorAll('#quick-execute-btn, #quick-execute-secondary-btn, [data-action="quick-execute"]')
+      .forEach(btn => {
+        btn.onclick = function () {
+          const symbol = document.getElementById('active-symbol-title')?.innerText || '';
+          showToast(`${symbol} için AlgoLab emir iletim modülü tetiklendi (Simülasyon Modu).`, 'success', 3500);
+        };
+      });
 
     // Filter Modal open/close & sliders
     const openModalBtn = document.getElementById('open-filter-modal-btn');
@@ -1078,24 +1269,53 @@
     if (rsiSlider && filterRsiLabel) {
       rsiSlider.oninput = (e) => filterRsiLabel.textContent = e.target.value;
     }
+    const levelsCheckbox = document.getElementById('filter-with-levels');
+
+    const cardRsi = (card) => {
+      const txt = card.innerText || '';
+      const match = txt.match(/RSI[^(]*\(\s*([\d.,]+)\s*\)/i);
+      if (!match) return NaN;
+      const n = Number(match[1].replace(',', '.'));
+      return Number.isFinite(n) ? n : NaN;
+    };
+
+    const applyCardFilters = () => {
+      const minScore = parseInt(scoreSlider?.value || '25', 10);
+      const maxRsi = parseInt(rsiSlider?.value || '100', 10);
+      const requireLevels = !!(levelsCheckbox && levelsCheckbox.checked);
+      let cnt = 0;
+      getCards().forEach(card => {
+        const score = parseInt(String(card.dataset.score || '0').replace('+', ''), 10) || 0;
+        const rsi = cardRsi(card);
+        const hasLevels = Number(card.dataset.stop) > 0 && Number(card.dataset.target) > 0;
+        const show = score >= minScore
+          && (!Number.isFinite(rsi) || rsi <= maxRsi)
+          && (!requireLevels || hasLevels);
+        card.style.display = show ? 'block' : 'none';
+        if (show) cnt++;
+      });
+      return cnt;
+    };
+
     if (applyFilterBtn && filterModal) {
       applyFilterBtn.onclick = () => {
         filterModal.classList.add('opacity-0', 'pointer-events-none');
+        const cnt = applyCardFilters();
         const minScore = parseInt(scoreSlider?.value || '25', 10);
-        const cards = getCards();
-        let cnt = 0;
-        cards.forEach(c => {
-          const score = parseInt(String(c.dataset.score || '0').replace('+', ''), 10) || 0;
-          const show = score >= minScore;
-          c.style.display = show ? 'block' : 'none';
-          if (show) cnt++;
-        });
-        showToast(`Filtre uygulandı: Min Skor +${minScore} (${cnt} eşleşti)`, 'success', 2500);
+        const maxRsi = parseInt(rsiSlider?.value || '100', 10);
+        showToast(`Filtre uygulandı: Skor ≥ +${minScore}, RSI ≤ ${maxRsi} (${cnt} eşleşti)`, 'success', 2500);
       };
     }
     if (resetFilterBtn) {
       resetFilterBtn.onclick = () => {
-        showToast('Filtreler varsayılan fabrika ayarlarına döndürüldü.', 'info', 2000);
+        if (scoreSlider) { scoreSlider.value = 25; }
+        if (filterScoreLabel) filterScoreLabel.textContent = '+25';
+        if (rsiSlider) { rsiSlider.value = 65; }
+        if (filterRsiLabel) filterRsiLabel.textContent = '65';
+        if (levelsCheckbox) levelsCheckbox.checked = true;
+        getCards().forEach(card => { card.style.display = 'block'; });
+        if (filterModal) filterModal.classList.add('opacity-0', 'pointer-events-none');
+        showToast('Filtreler varsayılan değerlere döndürüldü.', 'info', 2000);
       };
     }
   }
@@ -1323,15 +1543,52 @@
           rsiVal.textContent = Number(snap.rsi).toFixed(1);
         }
 
+        // Keep the secondary panels in sync with the same payload: they used to
+        // stay frozen on hardcoded THYAO numbers while the KPI strip changed.
+        const setTxt = (id, value) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = value;
+        };
+        const lastAnalysisBar = priceData.length ? priceData[priceData.length - 1] : null;
+        if (lastAnalysisBar) {
+          const smaFast = Number(lastAnalysisBar.sma_fast);
+          const smaSlow = Number(lastAnalysisBar.sma_slow);
+          setTxt('analysis-ema20-val', Number.isFinite(smaFast) ? smaFast.toFixed(2) : '—');
+          setTxt('analysis-ema50-val', Number.isFinite(smaSlow) ? smaSlow.toFixed(2) : '—');
+        }
+        const rsiNum = Number(snap.rsi);
+        if (Number.isFinite(rsiNum)) {
+          const zone = rsiNum >= 70 ? 'Aşırı Alım' : (rsiNum <= 30 ? 'Aşırı Satım' : 'Nötr Bölge');
+          setTxt('analysis-rsi-val', rsiNum.toFixed(1));
+          setTxt('analysis-rsi-note', `(${zone})`);
+          setTxt('asset-rsi-label', zone);
+        }
+        if (sig.score !== undefined && sig.score !== null) {
+          const netScore = Math.round(Number(sig.score));
+          setTxt('analysis-net-score', 'NET: ' + (netScore > 0 ? '+' : '') + netScore);
+        }
+        const lots = Math.floor(Number(sig.position_size));
+        if (Number.isFinite(lots) && lots > 0 && Number.isFinite(closePrice)) {
+          const notional = lots * closePrice;
+          setTxt('analysis-position-size',
+            `${lots.toLocaleString('tr-TR')} Adet (₺${notional.toLocaleString('tr-TR', { maximumFractionDigits: 0 })})`);
+        }
+        const rrStop = Number(sig.stop_loss);
+        if (Number.isFinite(rrStop) && Number.isFinite(Number(sigTarget)) && Number.isFinite(closePrice)) {
+          const risk = closePrice - rrStop;
+          const reward = Number(sigTarget) - closePrice;
+          if (risk > 0 && reward > 0) setTxt('analysis-rr-ratio', 'R:R = 1:' + (reward / risk).toFixed(2));
+        }
+
         // Render Real Candlestick Chart!
         window.renderCandlestickChart(priceData, currentChartOpts());
 
         showToast(`${cleanTicker} analiz verileri ve mum grafiği başarıyla güncellendi.`, 'success', 3000);
       } else {
-        showToast(`${cleanTicker} analiz verisi yüklendi.`, 'success', 2500);
+        showToast(`${cleanTicker} analizi alınamadı (HTTP ${res.status}).`, 'error', 3500);
       }
     } catch (e) {
-      showToast(`${cleanTicker} analiz verisi hazır.`, 'success', 2500);
+      showToast(`${cleanTicker} analizi yüklenemedi. Bağlantıyı kontrol edin.`, 'error', 3500);
     }
   };
 
@@ -1476,13 +1733,27 @@
       });
     }
 
-    // Add to Watchlist & Alarm button
+    // Add to Watchlist button (persists through /api/watchlists)
     const addWatchBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('İzleme Listeme'));
     if (addWatchBtn) {
-      addWatchBtn.onclick = function () {
-        const titleEl = document.querySelector('h1.font-headline-lg') || document.querySelector('h1');
-        const sym = titleEl ? titleEl.innerText.trim() : 'THYAO.IS';
-        showToast(`${sym} izleme listenize ve fiyat kırılım alarmlarına başarıyla eklendi.`, 'success', 3000);
+      addWatchBtn.onclick = async function () {
+        const sym = String(currentActiveAnalysisTicker || '').replace(/\.IS$/i, '').toUpperCase();
+        if (!sym) return;
+        addWatchBtn.disabled = true;
+        try {
+          const ok = await addTickerToWatchlist(sym);
+          showToast(
+            ok
+              ? `${sym} izleme listenize eklendi.`
+              : `${sym} izleme listesine eklenemedi.`,
+            ok ? 'success' : 'error',
+            3000
+          );
+        } catch (err) {
+          showToast('Bağlantı hatası, lütfen tekrar deneyin.', 'error', 3000);
+        } finally {
+          addWatchBtn.disabled = false;
+        }
       };
     }
 
@@ -1508,8 +1779,8 @@
     const pairs = [
       ['scan-interval-slider', 'scan-interval-input', ''],
       ['min-score-slider', 'min-score-input', ''],
-      ['rsi-min-slider', 'rsi-min-val', ' RSI'],
-      ['rsi-max-slider', 'rsi-max-val', ' RSI'],
+      ['rsi-min-slider', 'rsi-low-val', ''],
+      ['rsi-max-slider', 'rsi-high-val', ''],
       ['sma-fast-slider', 'sma-fast-val', ' Gün'],
       ['sma-slow-slider', 'sma-slow-val', ' Gün'],
       ['ema-fast-slider', 'ema-fast-val', ' Gün'],
@@ -1550,6 +1821,40 @@
         });
       }
     });
+
+    // RSI band markers on the dual-range visualiser (0-100 scale).
+    function syncRsiMarkers() {
+      const lowSlider = document.getElementById('rsi-min-slider');
+      const highSlider = document.getElementById('rsi-max-slider');
+      const lowMarker = document.getElementById('rsi-low-marker');
+      const highMarker = document.getElementById('rsi-high-marker');
+      if (lowSlider && lowMarker) lowMarker.style.left = Number(lowSlider.value) + '%';
+      if (highSlider && highMarker) highMarker.style.left = Number(highSlider.value) + '%';
+    }
+    ['rsi-min-slider', 'rsi-max-slider'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', syncRsiMarkers);
+    });
+    syncRsiMarkers();
+
+    // Auto refresh toggle: re-hydrates the live benchmark strip on the
+    // selected scan interval while this page stays open.
+    const autoRefresh = document.getElementById('auto-refresh-toggle');
+    let autoRefreshTimer = null;
+    function syncAutoRefresh() {
+      if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+      if (!autoRefresh || !autoRefresh.checked) return;
+      const intervalMin = Math.max(1, Number(document.getElementById('scan-interval-slider')?.value || 15));
+      autoRefreshTimer = setInterval(() => {
+        fetchGlobalHeaderBenchmarks();
+      }, intervalMin * 60 * 1000);
+    }
+    if (autoRefresh) {
+      autoRefresh.addEventListener('change', syncAutoRefresh);
+      syncAutoRefresh();
+    }
+    const scanIntervalSliderEl = document.getElementById('scan-interval-slider');
+    if (scanIntervalSliderEl) scanIntervalSliderEl.addEventListener('change', syncAutoRefresh);
 
     const presetProfiles = {
       dengeli: {
@@ -1597,6 +1902,7 @@
           applyValueToPair(sliderId, targetId, suffix, cfg[sliderId]);
         }
       });
+      syncRsiMarkers();
     }
 
     // Restore saved settings if present
@@ -1718,17 +2024,17 @@
     updateSubscriptionBadge();
 
     const path = window.location.pathname;
+    // Every authenticated page shows the same benchmark strip, so hydrate it
+    // once here instead of only on the three pages that used to call it.
+    fetchGlobalHeaderBenchmarks();
     try {
       if (path.includes('dashboard')) {
         await initDashboard();
       } else if (path.includes('signals')) {
-        fetchGlobalHeaderBenchmarks();
         await initSignals();
       } else if (path.includes('analysis')) {
-        fetchGlobalHeaderBenchmarks();
         initAnalysis();
       } else if (path.includes('settings')) {
-        fetchGlobalHeaderBenchmarks();
         initSettings();
       }
     } catch (routeErr) {

@@ -49,12 +49,12 @@
 <div class="flex items-center gap-space-xs bg-surface-container px-space-sm py-space-xs rounded-lg shadow-inner">
 <div class="flex flex-col">
 <span class="font-label-caps text-label-caps text-outline uppercase">Tarama Aşaması</span>
-<span class="font-label-code text-label-code text-secondary font-semibold">100/100 Tamamlandı</span>
+<span class="font-label-code text-label-code text-secondary font-semibold" id="scan-progress-summary">—</span>
 </div>
 <div class="h-6 w-[1px] bg-surface-variant mx-space-2xs"></div>
 <div class="flex flex-col">
 <span class="font-label-caps text-label-caps text-outline uppercase">Uyum Katmanı</span>
-<span class="font-metric-value text-metric-value text-primary font-bold">%94.2</span>
+<span class="font-metric-value text-metric-value text-primary font-bold" id="scan-confluence">—</span>
 </div>
 </div>
 <button class="group relative inline-flex items-center justify-center gap-space-xs px-space-lg py-space-sm rounded-lg bg-gradient-to-r from-primary-container via-primary to-primary text-on-primary font-body-md text-body-md font-bold shadow-[0_0_20px_rgba(78,222,163,0.35)] hover:shadow-[0_0_28px_rgba(78,222,163,0.55)] active:scale-[0.98] transition-all duration-150 cursor-pointer" id="scanButton">
@@ -72,7 +72,7 @@
 <div class="flex items-center gap-space-xs bg-surface-container/60 p-space-xs rounded-lg">
 <span class="material-symbols-outlined text-primary text-[18px]">verified</span>
 <div>
-<div class="font-label-caps text-label-caps text-outline">4 Pozitif Sinyal</div>
+<div class="font-label-caps text-label-caps text-outline"><span id="pipeline-actionable">—</span> Pozitif Sinyal</div>
 <div class="font-label-code text-label-code text-on-surface font-semibold">İşleme Uygun</div>
 </div>
 </div>
@@ -80,21 +80,21 @@
 <span class="material-symbols-outlined text-tertiary text-[18px]">radar</span>
 <div>
 <div class="font-label-caps text-label-caps text-outline">Skorlama Filtresi</div>
-<div class="font-label-code text-label-code text-on-surface font-semibold">43 Aday İncelendi</div>
+<div class="font-label-code text-label-code text-on-surface font-semibold"><span id="pipeline-scored">—</span> Aday İncelendi</div>
 </div>
 </div>
 <div class="flex items-center gap-space-xs bg-surface-container/60 p-space-xs rounded-lg">
 <span class="material-symbols-outlined text-secondary text-[18px]">filter_alt</span>
 <div>
 <div class="font-label-caps text-label-caps text-outline">Uyum Katmanı</div>
-<div class="font-label-code text-label-code text-on-surface font-semibold">24 Aday Sınırda</div>
+<div class="font-label-code text-label-code text-on-surface font-semibold"><span id="pipeline-borderline">—</span> Aday Sınırda</div>
 </div>
 </div>
 <div class="flex items-center gap-space-xs bg-surface-container/60 p-space-xs rounded-lg">
 <span class="material-symbols-outlined text-error text-[18px]">do_not_disturb_on</span>
 <div>
 <div class="font-label-caps text-label-caps text-outline">Elenen Aday</div>
-<div class="font-label-code text-label-code text-error font-semibold">96 Diskalifiye</div>
+<div class="font-label-code text-label-code text-error font-semibold"><span id="pipeline-filtered">—</span> Diskalifiye</div>
 </div>
 </div>
 </div>
@@ -158,7 +158,7 @@
 </div>
 <div class="flex items-center justify-between font-label-code text-label-code text-outline pt-space-2xs">
 <span>HOLD &amp; Nötr Dahil</span>
-<span class="text-secondary font-semibold">10 İşlem Kapandı</span>
+<span class="text-secondary font-semibold" id="stat-closed-outcomes">—</span>
 </div>
 </div>
 <!-- Card 4: Elenen Adaylar -->
@@ -282,26 +282,26 @@
 <div class="bg-surface-container-low p-space-md rounded-xl space-y-space-sm">
 <div class="flex items-center justify-between">
 <span class="font-label-caps text-label-caps text-outline uppercase tracking-wider">BIST100 RSI Dağılımı</span>
-<span class="font-label-code text-label-code text-on-surface-variant">100 Hisse</span>
+<span class="font-label-code text-label-code text-on-surface-variant" id="rsi-dist-sample">— Sinyal</span>
 </div>
 <!-- Segmented Bar Visualization -->
-<div class="w-full flex h-3 rounded-full overflow-hidden gap-0.5">
-<div class="bg-error h-full" style="width: 3%;" title="Aşırı Satım (&lt;30): 3 hisse"></div>
-<div class="bg-surface-variant h-full" style="width: 76%;" title="Nötr Bölge (30-70): 76 hisse"></div>
-<div class="bg-primary h-full" style="width: 21%;" title="Aşırı Alım (&gt;70): 21 hisse"></div>
+<div class="w-full flex h-3 rounded-full overflow-hidden gap-0.5" id="rsi-dist-bar">
+<div class="bg-error h-full" id="rsi-dist-oversold-bar" style="width: 0%;" title="Aşırı Satım (&lt;30)"></div>
+<div class="bg-surface-variant h-full" id="rsi-dist-neutral-bar" style="width: 0%;" title="Nötr Bölge (30-70)"></div>
+<div class="bg-primary h-full" id="rsi-dist-overbought-bar" style="width: 0%;" title="Aşırı Alım (&gt;70)"></div>
 </div>
 <div class="flex items-center justify-between font-label-code text-label-code text-outline pt-space-3xs">
 <div class="flex items-center gap-space-3xs">
 <span class="w-2 h-2 rounded-full bg-error"></span>
-<span>Aşırı Satım: <strong class="text-on-surface">3</strong></span>
+<span>Aşırı Satım: <strong class="text-on-surface" id="rsi-dist-oversold">—</strong></span>
 </div>
 <div class="flex items-center gap-space-3xs">
 <span class="w-2 h-2 rounded-full bg-surface-variant"></span>
-<span>Nötr: <strong class="text-on-surface">76</strong></span>
+<span>Nötr: <strong class="text-on-surface" id="rsi-dist-neutral">—</strong></span>
 </div>
 <div class="flex items-center gap-space-3xs">
 <span class="w-2 h-2 rounded-full bg-primary"></span>
-<span>Aşırı Alım: <strong class="text-primary font-bold">21</strong></span>
+<span>Aşırı Alım: <strong class="text-primary font-bold" id="rsi-dist-overbought">—</strong></span>
 </div>
 </div>
 </div>
@@ -371,5 +371,5 @@
 </div>
 </div>
 
-</div></main><footer class="w-full bg-surface-container-lowest py-space-sm shadow-[0_-1px_12px_rgba(0,0,0,0.5)]"><div class="w-full px-terminal-margin flex flex-col sm:flex-row items-center justify-between gap-space-xs"><div class="flex items-center gap-space-md font-label-code text-label-code"></div><div class="font-body-sm text-body-sm text-outline text-center sm:text-right"><p>Yasal Uyarı: Burada yer alan algoritmik veriler yatırım danışmanlığı kapsamında değildir. Veriler gecikmeli olabilir; sistem paper test modundadır.</p></div></div></footer><script src="/static/app.js?nocache=100013"></script>
+</div></main><footer class="w-full bg-surface-container-lowest py-space-sm shadow-[0_-1px_12px_rgba(0,0,0,0.5)]"><div class="w-full px-terminal-margin flex flex-col sm:flex-row items-center justify-between gap-space-xs"><div class="flex items-center gap-space-md font-label-code text-label-code"></div><div class="font-body-sm text-body-sm text-outline text-center sm:text-right"><p>Yasal Uyarı: Burada yer alan algoritmik veriler yatırım danışmanlığı kapsamında değildir. Veriler gecikmeli olabilir; sistem paper test modundadır.</p></div></div></footer><script src="/static/app.js?nocache=100014"></script>
 </body></html>

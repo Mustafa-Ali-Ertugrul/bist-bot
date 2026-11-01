@@ -149,9 +149,8 @@
               THYAO [4S]
             </span>
 <span class="text-outline text-body-sm">•</span>
-<span class="font-label-code text-label-code text-on-surface-variant">EMA(20): <span class="text-tertiary">308.10</span></span>
-<span class="font-label-code text-label-code text-on-surface-variant hidden md:inline">EMA(50): <span class="text-secondary">301.40</span></span>
-<span class="font-label-code text-label-code text-on-surface-variant hidden md:inline">EMA(200): <span class="text-outline">284.90</span></span>
+<span class="font-label-code text-label-code text-on-surface-variant">SMA 20: <span class="text-tertiary" id="analysis-ema20-val">—</span></span>
+<span class="font-label-code text-label-code text-on-surface-variant hidden md:inline">SMA 50: <span class="text-secondary" id="analysis-ema50-val">—</span></span>
 </div>
 <div class="flex items-center gap-space-xs">
 <button class="px-space-xs py-1 rounded text-primary font-label-code text-label-code bg-surface-container-high flex items-center gap-1" id="chart-btn-candles">
@@ -263,8 +262,8 @@
 <div class="flex items-center justify-between font-label-code text-label-code">
 <div class="flex items-center gap-space-xs">
 <span class="text-on-surface font-semibold">RSI(14):</span>
-<span class="text-primary font-bold">63.4</span>
-<span class="text-on-surface-variant font-normal">(Pozitif İvme / Aşırı Alım Öncesi)</span>
+<span class="text-primary font-bold" id="analysis-rsi-val">—</span>
+<span class="text-on-surface-variant font-normal" id="analysis-rsi-note">(Hesaplanıyor)</span>
 </div>
 <div class="flex items-center gap-space-sm text-outline">
 <span>Aşırı Satım: 30</span>
@@ -341,7 +340,7 @@
 <div class="bg-surface-container-low/80 backdrop-blur-xl p-space-md rounded-xl shadow-[0_8px_30px_rgba(0,0,0,0.4)] flex flex-col gap-space-md">
 <div class="flex items-center justify-between">
 <h3 class="font-headline-md text-headline-md text-on-surface">Skor Katkı Dağılımı</h3>
-<span class="px-space-xs py-0.5 bg-primary/10 text-primary font-label-code text-label-code rounded">NET: +84</span>
+<span class="px-space-xs py-0.5 bg-primary/10 text-primary font-label-code text-label-code rounded" id="analysis-net-score">NET: —</span>
 </div>
 <!-- Factor Bars -->
 <div class="flex flex-col gap-space-sm">
@@ -437,12 +436,12 @@
 <div class="bg-surface-container-low/80 backdrop-blur-xl p-space-md rounded-xl shadow-[0_8px_30px_rgba(0,0,0,0.4)] flex flex-col gap-space-sm">
 <div class="flex items-center justify-between">
 <h3 class="font-headline-md text-headline-md text-on-surface">Pozisyon Simülatörü</h3>
-<span class="px-space-xs py-0.5 rounded bg-surface-container-high text-secondary font-label-code text-label-code font-bold">R:R = 1:2.78</span>
+<span class="px-space-xs py-0.5 rounded bg-surface-container-high text-secondary font-label-code text-label-code font-bold" id="analysis-rr-ratio">R:R = —</span>
 </div>
 <div class="bg-surface-container p-space-sm rounded-lg flex flex-col gap-space-xs">
 <div class="flex justify-between text-body-sm font-body-sm text-on-surface-variant">
 <span>Önerilen Pozisyon Boyutu:</span>
-<span class="font-metric-value text-metric-value text-on-surface">350 Adet (₺109,987)</span>
+<span class="font-metric-value text-metric-value text-on-surface" id="analysis-position-size">—</span>
 </div>
 <div class="flex justify-between text-body-sm font-body-sm text-on-surface-variant">
 <span>Maksimum Portföy Riski:</span>
@@ -462,5 +461,5 @@
 </section>
 
 </div></main><footer class="w-full bg-surface-container-lowest py-space-sm shadow-[0_-1px_12px_rgba(0,0,0,0.5)]"><div class="w-full px-terminal-margin flex flex-col sm:flex-row items-center justify-between gap-space-xs"><div class="flex items-center gap-space-md font-label-code text-label-code"></div><div class="font-body-sm text-body-sm text-outline text-center sm:text-right"><p>Yasal Uyarı: Burada yer alan algoritmik veriler yatırım danışmanlığı kapsamında değildir. Veriler gecikmeli olabilir; sistem paper test modundadır.</p></div></div></footer>
-<script src="/static/app.js?nocache=100013"></script>
+<script src="/static/app.js?nocache=100014"></script>
 </body></html>

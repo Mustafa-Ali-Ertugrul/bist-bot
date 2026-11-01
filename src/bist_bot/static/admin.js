@@ -11,6 +11,24 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  // Non-blocking status line: alert() froze the whole admin console and had to
+  // be dismissed before the refreshed table could be read.
+  function notify(message, isError) {
+    var el = document.getElementById('admin-status');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'admin-status';
+      el.className = 'fixed top-24 right-6 z-[9999] max-w-sm px-space-md py-space-sm rounded-lg shadow-2xl font-label-code text-label-code bg-surface-container-highest';
+      document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.classList.toggle('text-error', !!isError);
+    el.classList.toggle('text-primary', !isError);
+    el.style.display = 'block';
+    clearTimeout(notify._timer);
+    notify._timer = setTimeout(function () { el.style.display = 'none'; }, 6000);
+  }
+
   function loadAdminUsers() {
     var body = document.getElementById('admin-users-body');
     var q = (document.getElementById('admin-user-search') || {}).value || '';
@@ -47,10 +65,14 @@
       method: 'POST', headers: authHeaders(), body: JSON.stringify({ plan: plan })
     }).then(function (res) {
       return res.json().then(function (data) {
-        alert(res.ok ? ('Plan güncellendi: ' + data.plan + ' (bitiş: ' + data.plan_expires_at + ')') : ('Hata: ' + (data.message || res.status)));
-        if (res.ok) loadAdminUsers();
+        if (res.ok) {
+          notify('Plan güncellendi: ' + data.plan + ' (bitiş: ' + data.plan_expires_at + ')', false);
+          loadAdminUsers();
+        } else {
+          notify('Hata: ' + (data.message || res.status), true);
+        }
       });
-    }).catch(function () { alert('Bağlantı hatası.'); });
+    }).catch(function () { notify('Bağlantı hatası.', true); });
   }
 
   function loadAdminRequests() {
@@ -91,7 +113,7 @@
     }).then(function (res) {
       return res.json().then(function (data) {
         if (!res.ok) {
-          alert('Hata: ' + (data.message || res.status));
+          notify('Hata: ' + (data.message || res.status), true);
           return;
         }
         if (approve && data.invite_link && box) {
@@ -101,7 +123,7 @@
         loadAdminRequests();
         loadAdminUsers();
       });
-    }).catch(function () { alert('Bağlantı hatası.'); });
+    }).catch(function () { notify('Bağlantı hatası.', true); });
   }
 
   function loadCoverage() {

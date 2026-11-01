@@ -5,7 +5,7 @@
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>Bist-Bot · Hisse</title>
 <link rel="stylesheet" href="/static/tailwind.css"/>
-<link rel="stylesheet" href="/static/stock.css?v=1"/>
+<link rel="stylesheet" href="/static/stock.css?v=4"/>
 </head>
 <body class="bg-background font-body-md text-body-md text-on-surface antialiased" data-stock-code="{{ stock_code }}">
 <header class="w-full px-terminal-margin py-space-md border-b border-surface-container-high/40">
@@ -92,7 +92,7 @@
 <p class="font-body-sm text-body-sm text-outline mt-space-3xs" id="fundamentals-note">Tek çeyrek ve kümülatif (yılbaşından itibaren) değerler, TL.</p>
 </div>
 </div>
-<div class="overflow-x-auto mt-space-sm">
+<div class="overflow-x-auto mt-space-sm" tabindex="0" role="region" aria-label="Çeyreklik finansal tablo">
 <table class="w-full font-body-sm text-body-sm">
 <thead>
 <tr class="text-outline font-label-caps text-label-caps uppercase">
@@ -124,7 +124,7 @@
 <section class="bg-surface-container-low/90 rounded-xl p-space-lg" id="peers-section">
 <h2 class="font-headline-md text-headline-md font-bold">Sektör Karşılaştırması</h2>
 <p class="font-body-sm text-body-sm text-outline mt-space-3xs" id="peers-summary">Sektör verisi yükleniyor…</p>
-<div class="overflow-x-auto mt-space-sm">
+<div class="overflow-x-auto mt-space-sm" tabindex="0" role="region" aria-label="Sektör karşılaştırma tablosu">
 <table class="w-full font-body-sm text-body-sm screen-table">
 <thead>
 <tr class="text-outline font-label-caps text-label-caps uppercase">
@@ -152,7 +152,7 @@
 <section class="bg-surface-container-low/90 rounded-xl p-space-lg">
 <h2 class="font-headline-md text-headline-md font-bold">Temettü ve Sermaye Artırımı</h2>
 <p class="font-body-sm text-body-sm text-outline mt-space-3xs" id="actions-summary">Son 12 ay verisi yükleniyor.</p>
-<div class="overflow-x-auto mt-space-sm">
+<div class="overflow-x-auto mt-space-sm" tabindex="0" role="region" aria-label="Temettü ve sermaye artırımı tablosu">
 <table class="w-full font-body-sm text-body-sm screen-table">
 <thead>
 <tr class="text-outline font-label-caps text-label-caps uppercase">
@@ -180,7 +180,7 @@
 <p class="font-body-sm text-body-sm text-outline pb-space-lg">Bu sayfa bilgilendirme amaçlıdır; alım-satım tavsiyesi değildir. Veriler gecelik olarak güncellenir ve gecikmeli olabilir.{% if attribution %}<br>{{ attribution }}{% endif %}</p>
 </main>
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-<script src="/static/stock.js?v=3"></script>
+<script src="/static/stock.js?v=6"></script>
 <script src="/static/product-nav.js?v=2"></script>
 </body>
 </html>

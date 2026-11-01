@@ -15,19 +15,19 @@
       loginForm.classList.add('hidden');
       registerForm.classList.remove('hidden');
       registerForm.classList.add('flex');
-      tabLogin.classList.remove.apply(tabLogin, activeCls);
-      tabLogin.classList.add.apply(tabLogin, idleCls);
-      tabRegister.classList.add.apply(tabRegister, activeCls);
-      tabRegister.classList.remove.apply(tabRegister, idleCls);
+      tabLogin.classList.remove(...activeCls);
+      tabLogin.classList.add(...idleCls);
+      tabRegister.classList.add(...activeCls);
+      tabRegister.classList.remove(...idleCls);
       if (desc) desc.textContent = 'E-postanızla kaydolun, 24 saat ücretsiz deneme hemen başlasın.';
     } else {
       registerForm.classList.add('hidden');
       registerForm.classList.remove('flex');
       loginForm.classList.remove('hidden');
-      tabRegister.classList.remove.apply(tabRegister, activeCls);
-      tabRegister.classList.add.apply(tabRegister, idleCls);
-      tabLogin.classList.add.apply(tabLogin, activeCls);
-      tabLogin.classList.remove.apply(tabLogin, idleCls);
+      tabRegister.classList.remove(...activeCls);
+      tabRegister.classList.add(...idleCls);
+      tabLogin.classList.add(...activeCls);
+      tabLogin.classList.remove(...idleCls);
       if (desc) desc.textContent = 'Tanımlı lisanslı operatör bilgilerinizle giriş yapın ve piyasa botlarını yönetin.';
     }
   }
@@ -108,6 +108,14 @@
         if (res.ok && data.status === 'ok') {
           localStorage.setItem('bistbot_token', data.access_token);
           localStorage.setItem('bistbot_email', email);
+          var rememberBox = document.getElementById('remember-device');
+          try {
+            if (rememberBox && rememberBox.checked) {
+              localStorage.setItem('bistbot_remember_email', email);
+            } else {
+              localStorage.removeItem('bistbot_remember_email');
+            }
+          } catch (_) { /* storage blocked */ }
           btn.innerHTML = '<span class="material-symbols-outlined text-[20px]">check_circle</span><span>Bağlantı Kuruldu</span>';
           establishSession(data.access_token).then(function (target) {
             if (!target) {
@@ -193,6 +201,13 @@
 
   // ── Event delegation (CSP-safe: no inline onclick/onsubmit needed) ──
   document.addEventListener('DOMContentLoaded', function () {
+    // Prefill the e-mail when the operator opted in on this device.
+    try {
+      var remembered = localStorage.getItem('bistbot_remember_email');
+      var emailInput = document.getElementById('operator-email');
+      if (remembered && emailInput && !emailInput.value) emailInput.value = remembered;
+    } catch (_) { /* storage blocked */ }
+
     // Delegate all data-action clicks
     document.addEventListener('click', function (e) {
       var action = e.target.closest('[data-action]');
@@ -204,7 +219,9 @@
       if (act === 'toggle-reg-pass') { toggleRegPasswordVisibility(); return; }
       if (act === 'password-reset') {
         e.preventDefault();
-        alert('Şifre sıfırlama yönergesi kayıtlı operatör e-postasına iletildi.');
+        // There is no self-service reset API yet; state that instead of
+        // claiming an e-mail was sent.
+        showLoginError('Otomatik şifre sıfırlama henüz yok. Lütfen yöneticinizle iletişime geçin.');
         return;
       }
     });

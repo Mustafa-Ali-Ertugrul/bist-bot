@@ -482,6 +482,22 @@ def test_preview_does_not_disable_price_alert(app: Flask) -> None:
         assert stored["enabled"] is True, "önizleme fiyat alarmını kapatmamalı"
 
 
+def test_scan_alert_accepts_lowercase_scan_code(app: Flask) -> None:
+    """Regression: scanning alerts upper-cased the target, so lowercase scan
+    slugs (SCANS_BY_CODE keys) never matched and the UI got "Bilinmeyen tarama"."""
+    with app.test_client() as client:
+        token = _login(client, "scanalert@bistbot.local")
+        _promote(app, "scanalert@bistbot.local")
+        headers = _headers(token)
+        created = client.post(
+            "/api/alerts",
+            headers=headers,
+            json={"kind": "screen", "target": "rsi_dip"},
+        )
+        assert created.status_code == 201, created.get_json()
+        assert created.get_json()["status"] == "ok"
+
+
 def test_alert_validation(app: Flask) -> None:
     with app.test_client() as client:
         token = _login(client, "admin2@bistbot.local")

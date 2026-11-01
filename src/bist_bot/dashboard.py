@@ -919,7 +919,7 @@ def create_dashboard_app(
             "USDTRY": {"val": 48.47, "chg": 0.05},
             "XU100": {"val": 14531.31, "chg": 0.87},
             "XU030": {"val": 17344.75, "chg": 1.41},
-            "BIST_VOL": "118.6B TL",
+            "BIST_VOL": "118.6B Adet",
         },
     }
     _benchmark_updating = threading.Event()
@@ -949,7 +949,9 @@ def create_dashboard_app(
                         if sym == "XU100.IS" and h is not None and not h.empty:
                             vols = [float(v) for v in h["Volume"] if float(v) > 0]
                             if vols and vols[-1] > 0:
-                                res["BIST_VOL"] = f"{vols[-1] / 1e9:.1f}B TL"
+                                # yfinance reports traded contracts/shares for the
+                                # index, not TL turnover -- do not label it as TL.
+                                res["BIST_VOL"] = f"{vols[-1] / 1e9:.1f}B Adet"
                     except Exception:
                         pass
                 if res:
@@ -1092,6 +1094,12 @@ def create_dashboard_app(
 
         return True, "", {"id": user_id, "email": email, "role": "user"}
 
+    @app.before_request
+    def reject_weak_static_if_range():
+        if request.path.startswith("/static/") and request.headers.get("If-Range", "").lstrip().startswith("W/"):
+            request.environ.pop("HTTP_RANGE", None)
+            request.environ.pop("HTTP_IF_RANGE", None)
+
     @app.after_request
     def add_security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1126,9 +1134,26 @@ def create_dashboard_app(
         # against the static folder — os.path.join alone would allow
         # traversal sequences to escape, and bare werkzeug safe_join misses
         # backslash traversal on non-Windows hosts (OS-dependent _os_alt_seps).
-        accept_enc = request.headers.get("Accept-Encoding", "").lower()
+        accepts_gzip = request.accept_encodings["gzip"] > 0
+        complete_response = (
+            response.status_code == 200
+            and "Content-Range" not in response.headers
+            and "Range" not in request.headers
+        )
+        c_type = response.headers.get("Content-Type", "").lower()
+        compressible = any(
+            ct in c_type
+            for ct in ("text/", "application/json", "application/javascript", "image/svg+xml")
+        )
+        if request.path.startswith("/static/") or compressible:
+            response.vary.add("Accept-Encoding")
+        if request.path.startswith("/static/"):
+            etag, _ = response.get_etag()
+            if etag:
+                response.set_etag(etag, weak=True)
         if (
-            "gzip" in accept_enc
+            accepts_gzip
+            and complete_response
             and not response.headers.get("Content-Encoding")
             and request.path.startswith("/static/")
         ):
@@ -1148,24 +1173,19 @@ def create_dashboard_app(
                         response.headers["Content-Length"] = str(len(gz_bytes))
                         if orig_type:
                             response.headers["Content-Type"] = orig_type
-                        response.headers["Vary"] = "Accept-Encoding"
+                        response.vary.add("Accept-Encoding")
                         return response
                     except OSError:
                         pass
 
         # Transparent Gzip compression for dynamic API JSON and template responses >= 512B
-        accept_enc = request.headers.get("Accept-Encoding", "").lower()
         if (
-            "gzip" in accept_enc
-            and 200 <= response.status_code < 300
+            accepts_gzip
+            and complete_response
             and not response.direct_passthrough
             and "Content-Encoding" not in response.headers
         ):
-            c_type = response.headers.get("Content-Type", "").lower()
-            if any(
-                ct in c_type
-                for ct in ("text/", "application/json", "application/javascript", "image/svg+xml")
-            ):
+            if compressible:
                 body_bytes = response.get_data()
                 if len(body_bytes) >= 512:
                     import gzip
@@ -1608,7 +1628,9 @@ def create_dashboard_app(
         user = _get_request_user()
         if user is None:
             return jsonify({"status": "error", "message": "Authentication required"}), 401
-        return jsonify(subscription_status(user)), 200
+        payload = subscription_status(user)
+        payload["role"] = str(user.get("role") or "").lower()
+        return jsonify(payload), 200
 
     @app.route("/api/billing/info", methods=["GET"])
     @jwt_required()
@@ -2676,8 +2698,10 @@ def create_dashboard_app(
                     except ValueError:
                         pass
 
-        avg_rsi = round(sum(rsi_vals) / len(rsi_vals), 1) if rsi_vals else 54.2
-        if avg_rsi >= 65:
+        avg_rsi = round(sum(rsi_vals) / len(rsi_vals), 1) if rsi_vals else None
+        if avg_rsi is None:
+            rsi_status = "Veri yok"
+        elif avg_rsi >= 65:
             rsi_status = "Aşırı Alım Bölgesi"
         elif avg_rsi >= 55:
             rsi_status = "Dinamik Nötr-Alış"
@@ -2687,6 +2711,10 @@ def create_dashboard_app(
             rsi_status = "Dinamik Nötr-Satış"
         else:
             rsi_status = "Aşırı Satım Bölgesi"
+
+        oversold = sum(1 for v in rsi_vals if v < 30)
+        overbought = sum(1 for v in rsi_vals if v > 70)
+        neutral = len(rsi_vals) - oversold - overbought
 
         vol_ratio = round(1.0 + (vol_up_count / max(1, len(recent_signals))), 2)
         actionable_summary = (
@@ -2702,6 +2730,10 @@ def create_dashboard_app(
             "vol_ratio": f"{vol_ratio:.2f}x",
             "actionable_tickers": actionable_symbols[:5],
             "actionable_summary": actionable_summary,
+            "rsi_oversold_count": oversold,
+            "rsi_neutral_count": neutral,
+            "rsi_overbought_count": overbought,
+            "rsi_sample_size": len(rsi_vals),
         }
 
         with _api_stats_cache_lock:
@@ -3538,9 +3570,11 @@ def create_dashboard_app(
 
         payload = _safe_json_payload()
         kind = str(payload.get("kind") or "")
-        target = str(payload.get("target") or "").strip().upper()
+        raw_target = str(payload.get("target") or "").strip()
         if kind not in {"screen", "price", "change"}:
             return jsonify({"status": "error", "message": "Geçersiz alarm türü."}), 400
+        # Scan ids are lowercase slugs (SCANS_BY_CODE keys); tickers are upper.
+        target = raw_target.lower() if kind == "screen" else raw_target.upper()
         if kind == "screen":
             if target not in SCANS_BY_CODE:
                 return jsonify({"status": "error", "message": "Bilinmeyen tarama."}), 400

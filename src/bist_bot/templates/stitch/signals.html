@@ -124,12 +124,12 @@
 <div class="flex items-center gap-space-sm">
 <div>
 <div class="flex items-center gap-space-xs">
-<h2 class="font-headline-lg text-headline-lg font-extrabold text-on-surface" id="active-symbol-title">MAGEN.IS</h2>
-<span class="bg-primary/20 text-primary px-space-xs py-space-3xs rounded-full font-label-caps text-label-caps uppercase font-bold">
-                    Momentum Devamı
+<h2 class="font-headline-lg text-headline-lg font-extrabold text-on-surface" id="active-symbol-title">—</h2>
+<span class="bg-primary/20 text-primary px-space-xs py-space-3xs rounded-full font-label-caps text-label-caps uppercase font-bold" id="active-symbol-badge">
+                    —
                   </span>
 </div>
-<span class="font-label-code text-label-code text-outline">BIST 100 • Elektrik &amp; Enerji Sektörü</span>
+<span class="font-label-code text-label-code text-outline" id="active-symbol-meta">—</span>
 </div>
 </div>
 <!-- Header Controls: Timeframe & Watchlist -->
@@ -144,7 +144,7 @@
 <span class="material-symbols-outlined text-[16px]">visibility</span>
 <span id="watchlist-text">İzle</span>
 </button>
-<button class="bg-primary hover:bg-primary-container text-on-primary font-label-code text-label-code font-bold px-space-sm py-space-xs rounded-lg flex items-center gap-1.5 transition-all shadow-[0_4px_16px_rgba(78,222,163,0.4)]" id="quick-execute-btn">
+<button class="bg-primary hover:bg-primary-container text-on-primary font-label-code text-label-code font-bold px-space-sm py-space-xs rounded-lg flex items-center gap-1.5 transition-all shadow-[0_4px_16px_rgba(78,222,163,0.4)]" id="quick-execute-btn" data-action="quick-execute" type="button">
 <span class="material-symbols-outlined text-[16px]">bolt</span>
                 Emir Gönder
               </button>
@@ -367,10 +367,10 @@
 <span class="text-on-surface font-semibold flex items-center gap-1">
 <span class="material-symbols-outlined text-[14px] text-primary">trending_up</span> Trend Gücü
                   </span>
-<span class="text-primary font-bold" id="trend-val">+24 / 30</span>
+<span class="text-primary font-bold" id="trend-val">—</span>
 </div>
 <div class="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
-<div class="bg-primary h-full rounded-full transition-all duration-500" id="trend-bar" style="width: 80%"></div>
+<div class="bg-primary h-full rounded-full transition-all duration-500" id="trend-bar" style="width: 0%"></div>
 </div>
 </div>
 <!-- Factor: Volume -->
@@ -379,10 +379,10 @@
 <span class="text-on-surface font-semibold flex items-center gap-1">
 <span class="material-symbols-outlined text-[14px] text-tertiary">equalizer</span> Hacim Genişlemesi
                   </span>
-<span class="text-tertiary font-bold" id="volume-val">+6 / 10</span>
+<span class="text-tertiary font-bold" id="volume-val">—</span>
 </div>
 <div class="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
-<div class="bg-tertiary h-full rounded-full transition-all duration-500" id="volume-bar" style="width: 60%"></div>
+<div class="bg-tertiary h-full rounded-full transition-all duration-500" id="volume-bar" style="width: 0%"></div>
 </div>
 </div>
 <!-- Factor: Structure -->
@@ -391,60 +391,40 @@
 <span class="text-on-surface font-semibold flex items-center gap-1">
 <span class="material-symbols-outlined text-[14px] text-secondary">domain_verification</span> Piyasa Yapısı
                   </span>
-<span class="text-secondary font-bold" id="struct-val">+6 / 10</span>
+<span class="text-secondary font-bold" id="struct-val">—</span>
 </div>
 <div class="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
-<div class="bg-secondary h-full rounded-full transition-all duration-500" id="struct-bar" style="width: 60%"></div>
+<div class="bg-secondary h-full rounded-full transition-all duration-500" id="struct-bar" style="width: 0%"></div>
 </div>
 </div>
+<p class="font-body-sm text-body-sm text-outline pt-space-2xs">Katsayı kırılımı motor tarafından raporlanmadığında değerler boş kalır.</p>
 </div>
 <!-- Quick Execute Modal / Trigger -->
 <div class="mt-space-md p-space-xs bg-surface-container rounded-lg flex items-center justify-between font-label-code text-label-code">
 <span class="text-outline">Hızlı İşlem / Alım-Satım:</span>
-<button class="bg-primary text-on-primary px-space-md py-1.5 rounded-lg font-bold hover:bg-primary-fixed transition-all flex items-center gap-1 cursor-pointer shadow-md" id="quick-execute-btn" type="button">
+<button class="bg-primary text-on-primary px-space-md py-1.5 rounded-lg font-bold hover:bg-primary-fixed transition-all flex items-center gap-1 cursor-pointer shadow-md" id="quick-execute-secondary-btn" data-action="quick-execute" type="button">
 <span class="material-symbols-outlined text-[16px]">bolt</span> Emri İlet
 </button>
 </div>
 <!-- Quantitative Risk Ratio -->
 <div class="mt-space-md p-space-xs bg-surface-container rounded-lg flex items-center justify-between font-label-code text-label-code">
 <span class="text-outline">Risk/Kazanç Oranı:</span>
-<span class="text-primary font-bold font-metric-value text-metric-value" id="current-rr-val">1 : 1.16 R:R</span>
+<span class="text-primary font-bold font-metric-value text-metric-value" id="current-rr-val">—</span>
 </div>
 </div>
 <!-- Signal Rationales & Algorithmic Triggers (7 cols) -->
 <div class="md:col-span-7 bg-surface-container-low/90 backdrop-blur-md p-space-md rounded-xl shadow-lg space-y-space-xs">
 <h3 class="font-headline-md text-headline-md text-on-surface font-bold flex items-center justify-between pb-space-xs">
 <span>Sinyal Nedenleri &amp; Onaylar</span>
-<span class="font-label-caps text-label-caps text-primary bg-primary/10 px-space-xs py-space-3xs rounded">4 Koşul Sağlandı</span>
+<span class="font-label-caps text-label-caps text-primary bg-primary/10 px-space-xs py-space-3xs rounded" id="signals-rationale-count">—</span>
 </h3>
-<!-- Rationale Items -->
-<div class="space-y-space-xs">
-<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg hover:bg-surface-container-high transition-colors">
-<span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>
+<!-- Rationale Items (rendered from the live signal reasons) -->
+<div class="space-y-space-xs" id="signalsRationaleList">
+<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg">
+<span class="material-symbols-outlined text-outline text-[18px] shrink-0 mt-0.5">hourglass_empty</span>
 <div>
-<h4 class="font-label-code text-label-code text-on-surface font-bold">RSI Nötr-Pozitif Bölgede (53.5)</h4>
-<p class="font-body-sm text-body-sm text-on-surface-variant">Aşırı alım baskısı olmadan yukarı yönlü ivmeyi destekleyen sağlıklı seviyede.</p>
-</div>
-</div>
-<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg hover:bg-surface-container-high transition-colors">
-<span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>
-<div>
-<h4 class="font-label-code text-label-code text-on-surface font-bold">EMA 200 Üzerinde Dinamik Trend Desteği</h4>
-<p class="font-body-sm text-body-sm text-on-surface-variant">Fiyat ana ortalamanın üzerinde; SMA 20, SMA 50'yi yukarı keserek Golden Cross aşamasında.</p>
-</div>
-</div>
-<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg hover:bg-surface-container-high transition-colors">
-<span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>
-<div>
-<h4 class="font-label-code text-label-code text-on-surface font-bold">Hacim Patlaması &amp; Alıcı Baskısı (2.4x)</h4>
-<p class="font-body-sm text-body-sm text-on-surface-variant">Son 15 dakikalık mumda son 10 mum ortalamasının 2.4 katı kurumsal takas alımı tespit edildi.</p>
-</div>
-</div>
-<div class="flex items-start gap-space-xs bg-surface-container p-space-xs rounded-lg hover:bg-surface-container-high transition-colors">
-<span class="material-symbols-outlined text-tertiary text-[18px] shrink-0 mt-0.5">verified_user</span>
-<div>
-<h4 class="font-label-code text-label-code text-on-surface font-bold">Tetiklenen Model: Momentum Breakout v2</h4>
-<p class="font-body-sm text-body-sm text-on-surface-variant">Sinyal gerekçeleri teknik göstergelere dayanır; yatırım tavsiyesi değildir.</p>
+<h4 class="font-label-code text-label-code text-on-surface font-bold">Gerekçeler yükleniyor…</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Seçili sinyalin teknik gerekçeleri bekleniyor.</p>
 </div>
 </div>
 </div>
@@ -485,16 +465,8 @@
 <!-- Checkbox Toggles -->
 <div class="space-y-space-xs pt-space-xs font-label-code text-label-code">
 <label class="flex items-center gap-space-xs cursor-pointer text-on-surface-variant hover:text-on-surface">
-<input checked="" class="w-4 h-4 rounded accent-primary bg-surface-container" type="checkbox"/>
-            Sadece BIST 30 / BIST 100 Varlıklarını Tara
-          </label>
-<label class="flex items-center gap-space-xs cursor-pointer text-on-surface-variant hover:text-on-surface">
-<input checked="" class="w-4 h-4 rounded accent-primary bg-surface-container" type="checkbox"/>
+<input checked="" class="w-4 h-4 rounded accent-primary bg-surface-container" id="filter-with-levels" type="checkbox"/>
             Giriş ve Stop Seviyesi Hesaplananları Listele
-          </label>
-<label class="flex items-center gap-space-xs cursor-pointer text-on-surface-variant hover:text-on-surface">
-<input class="w-4 h-4 rounded accent-primary bg-surface-container" type="checkbox"/>
-            Sesli Alarm ve Masaüstü Bildirimleri Aç
           </label>
 </div>
 </div>
@@ -515,5 +487,5 @@
 </div>
 <!-- Client-Side Vanilla JS Interactive Logic -->
 
-</div></main><footer class="w-full bg-surface-container-lowest py-space-sm shadow-[0_-1px_12px_rgba(0,0,0,0.5)]"><div class="w-full px-terminal-margin flex flex-col sm:flex-row items-center justify-between gap-space-xs"><div class="flex items-center gap-space-md font-label-code text-label-code"></div><div class="font-body-sm text-body-sm text-outline text-center sm:text-right"><p>Yasal Uyarı: Burada yer alan algoritmik veriler yatırım danışmanlığı kapsamında değildir. Veriler gecikmeli olabilir; sistem paper test modundadır.</p></div></div></footer><script src="/static/app.js?nocache=100013"></script>
+</div></main><footer class="w-full bg-surface-container-lowest py-space-sm shadow-[0_-1px_12px_rgba(0,0,0,0.5)]"><div class="w-full px-terminal-margin flex flex-col sm:flex-row items-center justify-between gap-space-xs"><div class="flex items-center gap-space-md font-label-code text-label-code"></div><div class="font-body-sm text-body-sm text-outline text-center sm:text-right"><p>Yasal Uyarı: Burada yer alan algoritmik veriler yatırım danışmanlığı kapsamında değildir. Veriler gecikmeli olabilir; sistem paper test modundadır.</p></div></div></footer><script src="/static/app.js?nocache=100014"></script>
 </body></html>
