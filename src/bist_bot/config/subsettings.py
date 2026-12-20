@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -51,6 +52,16 @@ def _get_float_env(name: str, default: float) -> float:
     except ValueError:
         MALFORMED_ENV_VALUES.append((name, value, "float"))
         return default
+
+
+def _get_non_negative_float_env(name: str, default: float) -> float:
+    value = _get_float_env(name, default)
+    if not math.isfinite(value) or value < 0:
+        raw_value = os.getenv(name)
+        if raw_value is not None:
+            MALFORMED_ENV_VALUES.append((name, raw_value, "non-negative finite float"))
+        return default
+    return value
 
 
 def _get_str_env(name: str, default: str = "") -> str:
@@ -304,6 +315,12 @@ class TradingSettings:
     PAPER_SHORTS_ENABLED: bool = _get_bool_env("PAPER_SHORTS_ENABLED", False)
     PAPER_TRADES_TABLE: str = _get_table_name_env("PAPER_TRADES_TABLE", "paper_trades")
     OUTCOME_TRACKING_ENABLED: bool = _get_bool_env("OUTCOME_TRACKING_ENABLED", True)
+    OUTCOME_WATCHDOG_MODE: str = _get_str_env("OUTCOME_WATCHDOG_MODE", "WARN_ONLY")
+    # Future outcome experiments are opt-in; empty/zero/False preserve the
+    # current baseline until the corresponding phase is implemented.
+    OUTCOME_ENTRY_CUTOFF_TR: str = _get_str_env("OUTCOME_ENTRY_CUTOFF_TR", "")
+    OUTCOME_COOLDOWN_SESSIONS: int = _get_int_env("OUTCOME_COOLDOWN_SESSIONS", 0)
+    OUTCOME_COST_FILTER_ENABLED: bool = _get_bool_env("OUTCOME_COST_FILTER_ENABLED", False)
     # Safety-net time-stop for outcome-tracker positions (calendar days).
     # Normal daily exit is EOD_CLOSE via close_positions_at_eod; this only
     # fires when the EOD pass was missed for multiple sessions (observed:
@@ -472,6 +489,9 @@ class DataSettings:
     MTF_TREND_INTERVAL: str = _get_str_env("MTF_TREND_INTERVAL", "1d")
     MTF_TRIGGER_PERIOD: str = _get_str_env("MTF_TRIGGER_PERIOD", "1mo")
     MTF_TRIGGER_INTERVAL: str = _get_str_env("MTF_TRIGGER_INTERVAL", "15m")
+    TRIGGER_PRE_ENTRY_TOLERANCE_MINUTES: float = _get_non_negative_float_env(
+        "TRIGGER_PRE_ENTRY_TOLERANCE_MINUTES", 15.0
+    )
     ENABLE_REALTIME_SCRAPING: bool = _get_bool_env("ENABLE_REALTIME_SCRAPING", True)
     RATE_LIMIT_SECONDS: float = _get_float_env("RATE_LIMIT_SECONDS", 2.0)
     FETCH_CACHE_TTL_SECONDS: float = _get_float_env("FETCH_CACHE_TTL_SECONDS", 900.0)

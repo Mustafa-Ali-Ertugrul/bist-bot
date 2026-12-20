@@ -29,6 +29,12 @@ from bist_bot.services.paper_trade_service import PaperTradeService
 from bist_bot.services.shadow_trade_service import ShadowTradeService
 from bist_bot.services.signal_change_service import SignalChangeService
 from bist_bot.services.signal_outcome_tracker import SignalOutcomeTracker
+from bist_bot.services.trigger_bar_policy import (
+    evaluate_trigger_bar,
+    normalize_max_age_minutes,
+    parse_interval,
+)
+from bist_bot.strategy.engine_filters import is_trade_actionable
 from bist_bot.strategy.market_context import MarketContext
 from bist_bot.strategy.params import StrategyParams
 from bist_bot.strategy.signal_models import (
@@ -48,32 +54,8 @@ EMPTY_REJECTION_BREAKDOWN = {
 
 
 def _interval_minutes(interval: str | None) -> float | None:
-    """Candle length in minutes for yfinance-style intervals (15m, 1h, 1d, 1wk...)."""
-    if not interval:
-        return None
-    s = interval.strip().lower()
-    num = ""
-    unit = ""
-    for ch in s:
-        if ch.isdigit() or ch == ".":
-            num += ch
-        else:
-            unit += ch
-    try:
-        n = float(num) if num else 1.0
-    except ValueError:
-        return None
-    if unit == "m":
-        return n
-    if unit == "h":
-        return n * 60
-    if unit == "d":
-        return n * 24 * 60
-    if unit == "wk":
-        return n * 7 * 24 * 60
-    if unit == "mo":
-        return n * 30 * 24 * 60
-    return None
+    """Return minutes for the shared trigger interval syntax."""
+    return parse_interval(interval)
 
 
 class ScanAbortedError(Exception):
@@ -137,7 +119,18 @@ class ScanService:
             settings=self.settings, db=db
         )
         self.signal_outcome_tracker = signal_outcome_tracker or SignalOutcomeTracker(
-            settings=self.settings, db=self.db
+            settings=self.settings,
+            db=self.db,
+            params=(
+                self.engine.params
+                if isinstance(getattr(self.engine, "params", None), StrategyParams)
+                else StrategyParams.from_settings()
+            ),
+        )
+        self.strategy_params = (
+            self.engine.params
+            if isinstance(getattr(self.engine, "params", None), StrategyParams)
+            else StrategyParams.from_settings()
         )
         self.last_scan_stats: dict[str, int] = {
             "scanned": 0,
@@ -179,9 +172,10 @@ class ScanService:
         """Drop sell-family signals whose ticker already has a sell persisted for
         the current TR-local day. Also dedups within the same scan batch.
 
-        Scope: persistence only — notifications, paper trades, and outcome
-        tracking still see the full signal list (callers keep `signals`),
-        which is what the user asked: max 1 persisted SAT per ticker per day.
+        Scope: persistence only for the general signal list. Notifications and
+        paper trades keep their canonical engine lists; outcome tracking is
+        called later with canonical actionable signals that survived persistence
+        dedup. The full signal list remains available to callers.
         """
         if not any(s.signal_type.is_sell for s in signals):
             return signals
@@ -215,8 +209,9 @@ class ScanService:
         """Drop AL (actionable buy) signals whose ticker produced another
         actionable buy-family signal within the cooldown window (default 60
         minutes). Persistence-only scope, mirroring _filter_duplicate_sats:
-        notifications, paper trades, and outcome tracking still see the full
-        list, which is what the user asked: no AL spam per ticker per hour.
+        notifications and paper trades keep their canonical engine lists;
+        outcome tracking receives only canonical actionable signals that survive
+        persistence dedup. The full list remains available to callers.
 
         DB-backed (survives restarts): looks up the latest persisted
         buy-family signal timestamp per ticker within the window. Within the
@@ -227,7 +222,9 @@ class ScanService:
         if cooldown_minutes <= 0:
             return signals
         al_candidates = [
-            s for s in signals if s.signal_type.is_buy and categorize_signal(s) is SignalCategory.AL
+            s
+            for s in signals
+            if s.signal_type.is_buy and is_trade_actionable(s, self.strategy_params)
         ]
         if not al_candidates:
             return signals
@@ -240,12 +237,7 @@ class ScanService:
         buy_values = [t.value for t in SignalType if t.is_buy]
         # Only actionable persists arm the cooldown: RADAR/WEAK_BUY persists
         # (score below the buy threshold) must not suppress a fresh AL.
-        # Guarded for injected third-party SignalChangeService stubs that do
-        # not expose StrategyParams — fall back to the canonical default.
-        change_service_params = getattr(self.signal_change_service, "params", None)
-        if change_service_params is None:
-            change_service_params = StrategyParams.from_settings()
-        buy_threshold = float(change_service_params.buy_threshold)
+        buy_threshold = float(self.strategy_params.buy_threshold)
         try:
             recent = self.db.get_last_signal_times(
                 tickers=sorted({s.ticker for s in al_candidates}),
@@ -279,10 +271,26 @@ class ScanService:
             )
         return kept
 
-    def _process_signal_outcomes(self, signals: list[Signal], market_data: dict) -> None:
-        """Run outcome tracking for AL signals (shadow pattern, isolated)."""
+    def _process_signal_outcomes(
+        self,
+        signals: list[Signal],
+        market_data: dict,
+        eval_ts: datetime | None = None,
+    ) -> None:
+        """Track persisted canonical actionable signals that survived dedup."""
         try:
-            self.signal_outcome_tracker.process_scan(signals, market_data)
+            if eval_ts is None:
+                self.signal_outcome_tracker.process_scan(signals, market_data)
+                return
+            try:
+                self.signal_outcome_tracker.process_scan(
+                    signals, market_data, eval_ts=eval_ts
+                )
+            except TypeError as exc:
+                if "eval_ts" not in str(exc):
+                    raise
+                # Injected legacy test/dash stubs may only accept two arguments.
+                self.signal_outcome_tracker.process_scan(signals, market_data)
         except Exception as exc:
             logger.exception("signal_outcome_processing_failed", error=exc)
 
@@ -351,6 +359,7 @@ class ScanService:
                 trigger_interval=getattr(self.settings, "MTF_TRIGGER_INTERVAL", "15m"),
                 force_refresh=force_refresh,
             )
+            eval_ts = datetime.now(UTC)
             skipped_getter = getattr(self.fetcher, "get_last_skipped_tickers", None)
             skipped_tickers = list(skipped_getter() or []) if callable(skipped_getter) else []
             if skipped_tickers:
@@ -362,7 +371,7 @@ class ScanService:
 
             # B4: bayat veriyle sinyal uretilmesin — taze olmayan ticker'lar
             # atilir, oran kritikse tarama tamamen durdurulur.
-            all_data = self._apply_freshness_gate(all_data)
+            all_data = self._apply_freshness_gate(all_data, eval_ts=eval_ts)
 
             if not all_data:
                 duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
@@ -397,15 +406,10 @@ class ScanService:
             self._process_shadow_trades(signals, all_data)
             actionable_buys = [s for s in actionable if s.signal_type.is_buy]
             actionable_sells = [s for s in actionable if s.signal_type.is_sell]
-            al_signals = [s for s in signals if categorize_signal(s) is SignalCategory.AL]
             self.last_scan_stats = {
                 "scanned": len(all_data),
                 "signals": len(signals),
-                # NOTE: 'actionable' counts only canonical AL signals (score >= buy_threshold).
-                # Previously this counted all actionable types (buys + sells).  The new
-                # semantic matches the daily report's "Actionable AL" column.  Historical
-                # scan_log rows retain the old meaning — dashboard should label accordingly.
-                "actionable": len(al_signals),
+                "actionable": len(actionable_buys),
                 "buys": len(actionable_buys),
                 "sells": len(actionable_sells),
             }
@@ -419,7 +423,11 @@ class ScanService:
             persisted = self._filter_duplicate_sats(signals)
             persisted = self._filter_duplicate_als(persisted)
             self.db.save_signals(persisted)
-            self._process_signal_outcomes(signals, all_data)
+            persisted_ids = {id(signal) for signal in persisted}
+            actionable_for_outcomes = [
+                signal for signal in actionable if id(signal) in persisted_ids
+            ]
+            self._process_signal_outcomes(actionable_for_outcomes, all_data, eval_ts)
 
             # BUG-5 fix: skip auto_execute when agent owns entries
             agent_enabled = bool(getattr(self.settings, "AGENT_ENABLED", False)) or bool(
@@ -439,7 +447,7 @@ class ScanService:
                 len(signals),
                 len(actionable_buys),
                 len(actionable_sells),
-                len(al_signals),
+                len(actionable_buys),
                 scan_id=str(self.last_rejection_breakdown.get("scan_id", "") or ""),
                 rejection_breakdown=self.last_rejection_breakdown,
             )
@@ -467,7 +475,7 @@ class ScanService:
                 requested=len(watchlist),
                 fetched=len(all_data),
                 signals=len(signals),
-                actionable=len(al_signals),
+                actionable=len(actionable_buys),
                 radar=radar_count,
                 rejected=rejection_count,
                 buys=len(actionable_buys),
@@ -557,7 +565,10 @@ class ScanService:
     # ------------------------------------------------------------------
     @staticmethod
     def _last_bar_age_minutes(
-        df: pd.DataFrame | None, *, interval: str | None = None
+        df: pd.DataFrame | None,
+        *,
+        interval: str | None = None,
+        eval_ts: datetime | None = None,
     ) -> float | None:
         """Age of the newest bar in minutes; None when undeterminable.
 
@@ -568,36 +579,39 @@ class ScanService:
         bars are judged per session: the current trading day's bar counts as
         fresh (it only finalizes after the close); older sessions are stale.
         """
-        if df is None or getattr(df, "empty", True):
+        if df is None or not isinstance(df, pd.DataFrame) or getattr(df, "empty", True):
             return None
-        ts = None
-        try:
-            if "date" in getattr(df, "columns", []):
-                ts = pd.Timestamp(df["date"].iloc[-1])
-            elif isinstance(df.index, pd.DatetimeIndex) or len(df.index) > 0:
-                ts = pd.Timestamp(df.index[-1])
-        except Exception:
-            return None
-        if ts is None or pd.isna(ts):
-            return None
-        if ts.tzinfo is None:
-            ts = ts.tz_localize("UTC")
-        ts = ts.tz_convert("UTC")
-        now = pd.Timestamp.now(tz="UTC")
-        bar_minutes = _interval_minutes(interval)
-        if bar_minutes is None:
-            return (now - ts).total_seconds() / 60.0
-        if bar_minutes >= 24 * 60:
-            bar_day = ts.tz_convert(TR).date()
-            today = now.tz_convert(TR).date()
-            if bar_day >= today:
-                return 0.0
-            return (now - ts).total_seconds() / 60.0
-        bar_close = ts + pd.Timedelta(minutes=bar_minutes)
-        return (now - bar_close).total_seconds() / 60.0
+        if "date" in getattr(df, "columns", ()):
+            try:
+                date_ts = pd.Timestamp(df["date"].iloc[-1])
+                if pd.isna(date_ts):
+                    return None
+                if date_ts.tzinfo is None:
+                    date_ts = date_ts.tz_localize("UTC")
+                now_ts = pd.Timestamp(eval_ts or datetime.now(UTC))
+                if now_ts.tzinfo is None:
+                    now_ts = now_ts.tz_localize("UTC")
+                return (now_ts.tz_convert("UTC") - date_ts.tz_convert("UTC")).total_seconds() / 60.0
+            except (TypeError, ValueError, OverflowError):
+                return None
+        now = eval_ts or datetime.now(UTC)
+        evaluation = evaluate_trigger_bar(
+            df,
+            scan_ts=now,
+            interval=interval,
+            allow_forming=True,
+            require_ohlc=False,
+            require_alignment=False,
+        )
+        if evaluation.bar_age_minutes is not None:
+            return evaluation.bar_age_minutes
+        return None
 
     def _apply_freshness_gate(
-        self, all_data: dict[str, dict[str, pd.DataFrame]]
+        self,
+        all_data: dict[str, dict[str, pd.DataFrame]],
+        *,
+        eval_ts: datetime | None = None,
     ) -> dict[str, dict[str, pd.DataFrame]]:
         """Drop tickers whose trigger bars are stale (B4).
 
@@ -609,7 +623,9 @@ class ScanService:
         """
         if not is_bist_open():
             return all_data
-        max_age = max(1, int(getattr(self.settings, "STALE_BAR_MAX_AGE_MINUTES", 30)))
+        max_age = normalize_max_age_minutes(
+            getattr(self.settings, "STALE_BAR_MAX_AGE_MINUTES", 30)
+        )
         warn_ratio = float(getattr(self.settings, "STALE_SYMBOL_WARN_RATIO", 0.20))
         halt_ratio = float(getattr(self.settings, "STALE_SYMBOL_HALT_RATIO", 0.40))
 
@@ -618,16 +634,51 @@ class ScanService:
             return all_data
 
         stale: list[str] = []
-        trigger_interval = str(getattr(self.settings, "MTF_TRIGGER_INTERVAL", "15m") or "15m")
+        misaligned: list[str] = []
+        trigger_interval = getattr(self.settings, "MTF_TRIGGER_INTERVAL", "15m")
+        effective_eval_ts = eval_ts or datetime.now(UTC)
         for ticker, frames in all_data.items():
             trigger_df = frames.get("trigger") if isinstance(frames, dict) else None
-            age = self._last_bar_age_minutes(trigger_df, interval=trigger_interval)
-            if age is not None and age > max_age:
+            if not isinstance(trigger_df, pd.DataFrame):
+                continue
+            evaluation = evaluate_trigger_bar(
+                trigger_df,
+                scan_ts=effective_eval_ts,
+                interval=trigger_interval,
+                allow_forming=True,
+                require_ohlc=False,
+                max_age_minutes=max_age,
+                require_alignment=True,
+            )
+            if evaluation.reason == "MISALIGNED":
+                misaligned.append(ticker)
+                freshness_evaluation = evaluate_trigger_bar(
+                    trigger_df,
+                    scan_ts=effective_eval_ts,
+                    interval=trigger_interval,
+                    allow_forming=True,
+                    require_ohlc=False,
+                    max_age_minutes=max_age,
+                    require_alignment=False,
+                )
+                if freshness_evaluation.reason == "STALE":
+                    stale.append(ticker)
+                continue
+            if evaluation.reason == "STALE":
                 stale.append(ticker)
 
         ratio = len(stale) / total
         inc_counter("bist_stale_data_total", len(stale))
+        inc_counter("bist_outcome_trigger_misaligned_total", len(misaligned))
         set_gauge("bist_stale_symbol_ratio", round(ratio, 4))
+        if misaligned:
+            logger.warning(
+                "scan_misaligned_tickers",
+                misaligned_count=len(misaligned),
+                total=total,
+                trigger_interval=trigger_interval,
+                misaligned_sample=",".join(sorted(misaligned)[:10]),
+            )
         if stale:
             logger.warning(
                 "scan_stale_tickers",

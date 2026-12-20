@@ -1,0 +1,4 @@
+signal_id,ticker,score,entry_ts,side,entry_price,stop,target,exit_price,exit_ts,outcome,holding_min,mfe_pct,mae_pct,gross_pnl,net_pnl
+1,AAA.IS,30,2026-08-20T10:00:00+00:00,long,100,95,110,110,2026-08-20T11:00:00+00:00,TARGET_HIT,60,10,0,10,8
+2,AAA.IS,30,2026-08-20T10:00:00+00:00,long,100,95,110,94,2026-08-20T11:00:00+00:00,STOP_HIT,60,0,-6,-5,-7
+3,BBB.IS,30,2026-08-20T10:00:00+00:00,long,100,95,110,101,2026-08-20T15:00:00+00:00,EOD_CLOSE,300,1,0,2,1

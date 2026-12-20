@@ -29,6 +29,40 @@ def test_scan_once_returns_empty_on_no_data():
     assert service.scan_once() == []
 
 
+def test_scan_hands_same_eval_ts_to_freshness_and_tracker(monkeypatch):
+    fetcher = MagicMock()
+    fetcher.fetch_multi_timeframe_all.return_value = {
+        "THYAO.IS": {"trigger": object(), "trend": object()}
+    }
+    engine = MagicMock()
+    notifier = MagicMock()
+    db = MagicMock()
+    signal = Signal(
+        ticker="THYAO.IS", signal_type=SignalType.BUY, score=30, price=100.0,
+        timestamp=datetime(2026, 8, 20, 10, 0, tzinfo=UTC),
+    )
+    engine.scan_all.return_value = [signal]
+    engine.get_actionable_signals.return_value = [signal]
+    engine.get_last_rejection_breakdown.return_value = {
+        "total_rejections": 0, "by_reason": [], "by_stage": [], "scan_id": "eval-ts"
+    }
+    tracker = MagicMock()
+    service = ScanService(
+        fetcher, engine, notifier, db, signal_outcome_tracker=tracker,
+        settings=settings.replace(WATCHLIST=["THYAO.IS"], PAPER_MODE=False),
+    )
+    seen = []
+    original = service._apply_freshness_gate
+
+    def gate(data, *, eval_ts=None):
+        seen.append(eval_ts)
+        return original(data, eval_ts=eval_ts)
+
+    monkeypatch.setattr(service, "_apply_freshness_gate", gate)
+    service.scan_once()
+    assert seen and tracker.process_scan.call_args.kwargs["eval_ts"] == seen[0]
+
+
 def test_scan_once_orchestrates_side_effect_services():
     fetcher = MagicMock()
     fetcher.fetch_multi_timeframe_all.return_value = {
@@ -97,6 +131,72 @@ def test_scan_once_orchestrates_side_effect_services():
             "scan_id": "scan-test123",
         },
     )
+
+
+def test_scan_once_uses_canonical_actionable_buy_count_for_stats_and_log():
+    fetcher = MagicMock()
+    fetcher.fetch_multi_timeframe_all.return_value = {
+        "THYAO.IS": {"trigger": object(), "trend": object()},
+        "GARAN.IS": {"trigger": object(), "trend": object()},
+    }
+    engine = MagicMock()
+    notifier = MagicMock()
+    db = MagicMock()
+    engine.get_last_rejection_breakdown.return_value = {
+        "total_rejections": 0,
+        "by_reason": [],
+        "by_stage": [],
+        "scan_id": "scan-canonical-count",
+    }
+    actionable_buy = Signal(
+        ticker="THYAO.IS", signal_type=SignalType.BUY, score=30, price=100.0
+    )
+    over_cap_buy = Signal(
+        ticker="GARAN.IS", signal_type=SignalType.BUY, score=120, price=100.0
+    )
+    engine.scan_all.return_value = [actionable_buy, over_cap_buy]
+    engine.get_actionable_signals.return_value = [actionable_buy]
+
+    service = ScanService(fetcher, engine, notifier, db)
+    service.scan_once()
+
+    assert service.last_scan_stats["actionable"] == 1
+    assert service.last_scan_stats["buys"] == 1
+    assert db.save_scan_log.call_args.args[2:5] == (1, 0, 1)
+
+
+def test_scan_once_tracks_only_actionable_signals_surviving_al_dedup():
+    fetcher = MagicMock()
+    fetcher.fetch_multi_timeframe_all.return_value = {
+        "THYAO.IS": {"trigger": object(), "trend": object()},
+        "GARAN.IS": {"trigger": object(), "trend": object()},
+    }
+    engine = MagicMock()
+    notifier = MagicMock()
+    db = MagicMock()
+    db.get_last_signal_times.return_value = {}
+    engine.get_last_rejection_breakdown.return_value = {
+        "total_rejections": 0,
+        "by_reason": [],
+        "by_stage": [],
+        "scan_id": "scan-outcome-dedup",
+    }
+    first = Signal(ticker="THYAO.IS", signal_type=SignalType.BUY, score=30, price=100.0)
+    duplicate = Signal(
+        ticker="THYAO.IS", signal_type=SignalType.STRONG_BUY, score=32, price=101.0
+    )
+    second = Signal(ticker="GARAN.IS", signal_type=SignalType.BUY, score=30, price=200.0)
+    engine.scan_all.return_value = [first, duplicate, second]
+    engine.get_actionable_signals.return_value = [first, duplicate, second]
+    tracker = MagicMock()
+
+    service = ScanService(
+        fetcher, engine, notifier, db, signal_outcome_tracker=tracker
+    )
+    service.scan_once()
+
+    tracked = tracker.process_scan.call_args.args[0]
+    assert tracked == [first, second]
 
 
 def test_scan_once_skips_paper_trade_updates_when_disabled():
@@ -590,7 +690,7 @@ def test_scan_once_dedups_al_signals_within_same_batch():
     al_2 = Signal(
         ticker="TUPRS.IS",
         signal_type=SignalType.STRONG_BUY,
-        score=45,
+        score=32,
         price=391.0,
         timestamp=now,
     )

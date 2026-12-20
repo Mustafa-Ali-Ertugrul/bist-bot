@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import tempfile
 import threading
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -11,15 +12,27 @@ from pathlib import Path
 from typing import Any
 
 from bist_bot.app_logging import get_logger
+from bist_bot.app_metrics import inc_counter
 from bist_bot.config.settings import settings as default_settings
 from bist_bot.market_calendar import (
-    bist_close_time,
+    bist_eod_time,
     is_bist_holiday,
+    is_bist_open,
     missed_session_days,
     session_eod_datetime,
 )
 from bist_bot.risk.costs import TradingCosts
-from bist_bot.strategy.signal_models import Signal, SignalCategory, categorize_signal
+from bist_bot.services.signal_outcome_watchdog import watch_outcome_rows
+from bist_bot.services.trigger_bar_policy import (
+    TriggerBarEvaluation,
+    evaluate_trigger_bar,
+    normalize_max_age_minutes,
+    parse_interval,
+    rejection_log_payload,
+)
+from bist_bot.strategy.engine_filters import is_trade_actionable
+from bist_bot.strategy.params import StrategyParams
+from bist_bot.strategy.signal_models import Signal
 
 logger = get_logger(__name__, component="signal_outcome")
 TR = timezone(timedelta(hours=3))
@@ -43,6 +56,20 @@ CSV_FIELDS = (
     "net_pnl",
 )
 
+_TRIGGER_METRICS = {
+    "NO_TRIGGER_BAR": "bist_outcome_trigger_no_trigger_bar_total",
+    "MALFORMED": "bist_outcome_trigger_malformed_total",
+    "TIMESTAMP_MISSING": "bist_outcome_trigger_timestamp_missing_total",
+    "NAT_TIMESTAMP": "bist_outcome_trigger_nat_timestamp_total",
+    "INVALID_INTERVAL": "bist_outcome_trigger_invalid_interval_total",
+    "UNKNOWN_INTERVAL": "bist_outcome_trigger_unknown_interval_total",
+    "FUTURE_BAR": "bist_outcome_trigger_future_bar_total",
+    "MISALIGNED": "bist_outcome_trigger_misaligned_total",
+    "FORMING_BAR": "bist_outcome_trigger_forming_bar_total",
+    "PRE_ENTRY": "bist_outcome_trigger_pre_entry_total",
+    "STALE": "bist_outcome_trigger_stale_total",
+}
+
 
 class SignalOutcomeTracker:
     """Track virtual long positions for AL signals; shadow pattern with MFE/MAE."""
@@ -52,12 +79,14 @@ class SignalOutcomeTracker:
         settings: Any | None = None,
         results_dir: str | Path = "results",
         db: Any | None = None,
+        params: StrategyParams | None = None,
     ) -> None:
         self.settings = settings or default_settings
         self.results_dir = Path(results_dir)
         self.open_path = self.results_dir / "signal_outcome_open.json"
         self.csv_path = self.results_dir / "signal_outcomes.csv"
         self.db = db
+        self.params = params or StrategyParams.from_settings()
         self._lock = threading.RLock()
         self._costs = TradingCosts()
 
@@ -67,6 +96,7 @@ class SignalOutcomeTracker:
         market_data: dict[str, Any] | None = None,
         *,
         now: datetime | None = None,
+        eval_ts: datetime | None = None,
         eod_pass: bool = False,
     ) -> list[dict[str, Any]]:
         """Scan positions for exits.
@@ -78,7 +108,7 @@ class SignalOutcomeTracker:
         """
         if not bool(getattr(self.settings, "OUTCOME_TRACKING_ENABLED", True)):
             return []
-        current_time = self._aware_utc(now or datetime.now(UTC))
+        current_time = self._aware_utc(eval_ts or now or datetime.now(UTC))
         market_data = market_data or {}
         with self._lock:
             positions = self._load_json(self.open_path, {})
@@ -94,8 +124,17 @@ class SignalOutcomeTracker:
                     positions, market_data, current_time
                 )
             # Update MFE/MAE for open positions from intraday high/low
-            self._update_mfe_mae(positions, market_data, current_time)
-            prices = self._current_prices(signals, market_data)
+            position_market_data = (
+                market_data
+                if eod_pass
+                else self._intraday_position_market_data(positions, market_data, current_time)
+            )
+            self._update_mfe_mae(positions, position_market_data, current_time)
+            prices = self._current_prices(
+                signals,
+                position_market_data,
+                existing_tickers=set(positions),
+            )
             # Son görülen fiyatı sakla: fiyat gelmeyen scan'lerde zaman stopu
             # (MAX_HOLD) bu fiyatla çalışır, pozisyon ölü kalmaz.
             for ticker, pos in positions.items():
@@ -104,20 +143,68 @@ class SignalOutcomeTracker:
                     pos["last_price"] = float(px)
                     pos["last_seen_ts"] = current_time.isoformat()
             closed = self._close_due_positions(
-                positions, prices, current_time, market_data, signals
+                positions, prices, current_time, position_market_data, signals
             )
             closed_tickers = {row["ticker"] for row in closed}
             # New candidates: only AL
-            candidates = [s for s in signals if categorize_signal(s) == SignalCategory.AL]
+            candidates = [
+                s
+                for s in signals
+                if s.signal_type.is_buy and is_trade_actionable(s, self.params)
+            ]
             # Dedup: 1 open per ticker
             opened = 0
             for sig in candidates:
                 if sig.ticker in positions or sig.ticker in closed_tickers:
                     continue
-                # Dedup: if ticker already open, skip
-                if sig.ticker in positions:
+                entry_time = self._aware_utc(sig.timestamp)
+                if not is_bist_open(entry_time.astimezone(TR)):
+                    inc_counter("bist_outcome_off_session_entry_total")
+                    inc_counter("bist_outcome_off_session_signal_total")
+                    logger.warning(
+                        "outcome_entry_skipped_off_session",
+                        ticker=sig.ticker,
+                        signal_ts=entry_time.isoformat(),
+                        scan_ts=current_time.isoformat(),
+                        reason="SIGNAL_TIMESTAMP_OFF_SESSION",
+                    )
                     continue
-                positions[sig.ticker] = self._entry_from_signal(sig, current_time)
+                if not is_bist_open(current_time.astimezone(TR)):
+                    inc_counter("bist_outcome_off_session_entry_total")
+                    inc_counter("bist_outcome_off_session_scan_total")
+                    logger.warning(
+                        "outcome_entry_skipped_off_session",
+                        ticker=sig.ticker,
+                        signal_ts=entry_time.isoformat(),
+                        scan_ts=current_time.isoformat(),
+                        reason="SCAN_TIME_OFF_SESSION",
+                    )
+                    continue
+                trigger_evaluation = self._trigger_evaluation(
+                    market_data.get(sig.ticker), entry_time, current_time
+                )
+                if trigger_evaluation.reason is not None:
+                    trigger_reason = trigger_evaluation.reason
+                    if trigger_reason == "NO_TRIGGER_BAR":
+                        inc_counter("bist_outcome_untracked_no_trigger_bar_total")
+                    metric_name = _TRIGGER_METRICS.get(trigger_reason)
+                    if metric_name is not None:
+                        inc_counter(metric_name)
+                    event_name = (
+                        "outcome_entry_skipped_no_trigger_bar"
+                        if trigger_reason == "NO_TRIGGER_BAR"
+                        else "outcome_entry_skipped_invalid_trigger_bar"
+                    )
+                    logger.warning(
+                        event_name,
+                        **rejection_log_payload(
+                            trigger_evaluation, ticker=sig.ticker, signal_ts=entry_time
+                        ),
+                    )
+                    continue
+                positions[sig.ticker] = self._entry_from_signal(
+                    sig, current_time, trigger_evaluation
+                )
                 opened += 1
                 logger.info("outcome_position_opened", ticker=sig.ticker, score=float(sig.score))
             if (
@@ -127,6 +214,13 @@ class SignalOutcomeTracker:
                 self._write_json(self.open_path, positions)
             if closed:
                 self._append_closed(closed)
+                watchdog_mode = getattr(self.settings, "OUTCOME_WATCHDOG_MODE", "WARN_ONLY")
+                if not isinstance(watchdog_mode, str):
+                    watchdog_mode = "WARN_ONLY"
+                try:
+                    watch_outcome_rows(closed, mode=watchdog_mode)
+                except Exception as exc:
+                    logger.warning("outcome_watchdog_failed_open", error=str(exc))
                 # DB geri yazım — tek oturumda toplu güncelleme (N kapanış = 1 session).
                 if self.db is not None:
                     updates: list[tuple[int, str, float, str | None]] = []
@@ -279,14 +373,19 @@ class SignalOutcomeTracker:
                 return closed[0]
         return None
 
-    def _entry_from_signal(self, signal: Signal, now: datetime) -> dict[str, Any]:
+    def _entry_from_signal(
+        self,
+        signal: Signal,
+        now: datetime,
+        trigger_evaluation: TriggerBarEvaluation | None = None,
+    ) -> dict[str, Any]:
         entry_time = self._aware_utc(signal.timestamp)
         entry_price = float(signal.price)
         stop = float(signal.stop_loss or 0.0)
         target = float(signal.target_price or 0.0)
         # 1 lot varsayımı için notional 10k; quantity = 10000/entry_price
         quantity = 10000.0 / entry_price if entry_price > 0 else 0.0
-        return {
+        entry = {
             "signal_id": int(signal.record_id)
             if getattr(signal, "record_id", None) is not None
             else None,
@@ -303,7 +402,21 @@ class SignalOutcomeTracker:
             "mae_pct": 0.0,
             "max_high": entry_price,
             "min_low": entry_price,
+            "last_price": entry_price,
+            "last_seen_ts": now.isoformat(),
         }
+        if trigger_evaluation is not None:
+            entry["entry_bar_open"] = (
+                trigger_evaluation.bar_open.isoformat()
+                if trigger_evaluation.bar_open is not None
+                else None
+            )
+            entry["entry_bar_close"] = (
+                trigger_evaluation.bar_close.isoformat()
+                if trigger_evaluation.bar_close is not None
+                else None
+            )
+        return entry
 
     def _update_mfe_mae(
         self, positions: dict[str, Any], market_data: dict[str, Any], now: datetime
@@ -321,6 +434,52 @@ class SignalOutcomeTracker:
             pos["min_low"] = min_low
             pos["mfe_pct"] = round((max_high - entry) / entry * 100, 2) if entry > 0 else 0.0
             pos["mae_pct"] = round((min_low - entry) / entry * 100, 2) if entry > 0 else 0.0
+
+    def _intraday_position_market_data(
+        self,
+        positions: dict[str, dict[str, Any]],
+        market_data: dict[str, Any],
+        now: datetime,
+    ) -> dict[str, Any]:
+        """Keep only valid trigger bars at or after each position's entry bar."""
+        interval = self._trigger_interval_config()
+        interval_minutes = parse_interval(interval)
+        if interval_minutes is None or interval_minutes >= 1440:
+            if interval_minutes is None:
+                return {}
+            return {
+                ticker: payload
+                for ticker, payload in market_data.items()
+                if ticker in positions
+            }
+        max_age = self._trigger_max_age_minutes()
+        eligible: dict[str, Any] = {}
+        for ticker, pos in positions.items():
+            payload = market_data.get(ticker)
+            evaluation = evaluate_trigger_bar(
+                payload,
+                scan_ts=now,
+                interval=interval,
+                allow_forming=True,
+                require_ohlc=True,
+                max_age_minutes=max_age,
+            )
+            if evaluation.reason is not None or evaluation.bar_open is None:
+                inc_counter("bist_outcome_update_skip_invalid_bar_total")
+                continue
+            entry_close = self._entry_bar_close(pos)
+            if entry_close is not None and evaluation.bar_open < entry_close:
+                inc_counter("bist_outcome_update_skip_pre_entry_total")
+                continue
+            eligible[ticker] = payload
+        return eligible
+
+    def _entry_bar_close(self, pos: dict[str, Any]) -> datetime | None:
+        raw = pos.get("entry_bar_close") or pos.get("entry_ts")
+        try:
+            return self._aware_utc(datetime.fromisoformat(str(raw)))
+        except (TypeError, ValueError):
+            return None
 
     def _eod_filter_market_data(
         self,
@@ -513,21 +672,28 @@ class SignalOutcomeTracker:
         return row
 
     def _is_eod(self, now: datetime) -> bool:
-        # Use market_calendar bist_close_time per spec
         try:
             local_now = now.astimezone(TR)
             d = local_now.date()
             if is_bist_holiday(d):
                 return False
-            close_t = bist_close_time(d)
-            return local_now.time() >= close_t
+            return local_now.time() >= bist_eod_time(d)
         except Exception:
             return False
 
     def _current_prices(
-        self, signals: list[Signal], market_data: dict[str, Any]
+        self,
+        signals: list[Signal],
+        market_data: dict[str, Any],
+        *,
+        existing_tickers: set[str] | None = None,
     ) -> dict[str, float]:
-        prices = {s.ticker: float(s.price) for s in signals if s.price > 0}
+        existing = existing_tickers or set()
+        prices = {
+            s.ticker: float(s.price)
+            for s in signals
+            if s.price > 0 and s.ticker not in existing
+        }
         for ticker, payload in market_data.items():
             close = self._latest_close(payload)
             if close is not None and close > 0:
@@ -540,7 +706,7 @@ class SignalOutcomeTracker:
     def _latest_close(payload: Any) -> float | None:
         candidates = []
         if isinstance(payload, dict):
-            candidates.extend([payload.get("trigger"), payload.get("trend")])
+            candidates.append(payload.get("trigger"))
         candidates.append(payload)
         for frame in candidates:
             if frame is None or not hasattr(frame, "iloc"):
@@ -556,7 +722,7 @@ class SignalOutcomeTracker:
     def _extract_high_low(payload: Any) -> tuple[float | None, float | None]:
         candidates = []
         if isinstance(payload, dict):
-            candidates.extend([payload.get("trigger"), payload.get("trend")])
+            candidates.append(payload.get("trigger"))
         candidates.append(payload)
         for frame in candidates:
             if frame is None or not hasattr(frame, "iloc"):
@@ -582,6 +748,86 @@ class SignalOutcomeTracker:
             except Exception:
                 continue
         return None, None
+
+    def _trigger_rejection_reason(
+        self, payload: Any, signal_time: datetime, scan_time: datetime
+    ) -> str | None:
+        """Return a reason when the trigger frame cannot support a new entry.
+
+        Intraday trigger-frame timestamps are bar-open times.  A completed
+        candle therefore becomes usable at ``bar_open + trigger_interval``;
+        freshness is measured from that close time rather than its open.
+        """
+        return self._trigger_evaluation(payload, signal_time, scan_time).reason
+
+    def _trigger_evaluation(
+        self, payload: Any, signal_time: datetime, scan_time: datetime
+    ) -> TriggerBarEvaluation:
+        interval = self._trigger_interval_config()
+        return evaluate_trigger_bar(
+            payload,
+            scan_ts=scan_time,
+            signal_ts=signal_time,
+            interval=interval,
+            allow_forming=False,
+            require_ohlc=True,
+            max_age_minutes=self._trigger_max_age_minutes(),
+            pre_entry_tolerance_minutes=self._trigger_pre_entry_tolerance_minutes(),
+            require_alignment=True,
+        )
+
+    def _trigger_interval_minutes(self) -> float | None:
+        return parse_interval(self._trigger_interval_config())
+
+    def _trigger_interval_config(self) -> Any:
+        interval = getattr(self.settings, "MTF_TRIGGER_INTERVAL", "15m")
+        # MagicMock settings used by legacy callers synthesize missing attrs.
+        # Treat that sentinel as absent, while preserving explicit non-strings.
+        if type(interval).__module__ == "unittest.mock":
+            return "15m"
+        return interval
+
+    def _trigger_max_age_minutes(self) -> int:
+        value = getattr(self.settings, "STALE_BAR_MAX_AGE_MINUTES", 30)
+        return int(normalize_max_age_minutes(value))
+
+    def _trigger_pre_entry_tolerance_minutes(self) -> float:
+        value = getattr(self.settings, "TRIGGER_PRE_ENTRY_TOLERANCE_MINUTES", 15.0)
+        if isinstance(value, int | float) and math.isfinite(float(value)):
+            return max(0.0, float(value))
+        interval_minutes = self._trigger_interval_minutes()
+        return interval_minutes if interval_minutes is not None else 0.0
+
+    def _trigger_bar_times(self, payload: Any) -> tuple[datetime | None, datetime | None]:
+        frame = payload.get("trigger") if isinstance(payload, dict) else payload
+        bar_open = self._latest_frame_timestamp(frame)
+        interval_minutes = self._trigger_interval_minutes()
+        if bar_open is None or interval_minutes is None:
+            return bar_open, None
+        return bar_open, bar_open + timedelta(minutes=interval_minutes)
+
+    @staticmethod
+    def _latest_frame_timestamp(frame: Any) -> datetime | None:
+        try:
+            if hasattr(frame.index, "__getitem__") and len(frame.index):
+                value = frame.index[-1]
+            else:
+                value = None
+            if value is None or not hasattr(value, "tzinfo"):
+                for column in ("timestamp", "datetime", "date"):
+                    if column in frame.columns:
+                        value = frame[column].iloc[-1]
+                        break
+            if value is None:
+                return None
+            timestamp = value.to_pydatetime() if hasattr(value, "to_pydatetime") else value
+            if not isinstance(timestamp, datetime):
+                return None
+            if timestamp != timestamp:
+                return None
+            return SignalOutcomeTracker._aware_utc(timestamp)
+        except (AttributeError, IndexError, TypeError, ValueError, KeyError, OverflowError):
+            return None
 
     def _append_closed(self, rows: list[dict[str, Any]]) -> None:
         self.results_dir.mkdir(parents=True, exist_ok=True)

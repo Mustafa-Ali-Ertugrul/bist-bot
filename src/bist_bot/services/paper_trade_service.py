@@ -9,7 +9,7 @@ from bist_bot.app_logging import get_logger
 from bist_bot.config.settings import settings as default_settings
 from bist_bot.market_calendar import (
     TR,
-    bist_close_time,
+    bist_eod_time,
     is_bist_holiday,
     missed_session_days,
     session_eod_datetime,
@@ -310,8 +310,9 @@ class PaperTradeService:
         Close priority: OPPOSITE_SIGNAL > STOP_HIT > TRAIL_STOP_HIT > TARGET_HIT
         > EOD_CLOSE.
 
-        Faz 3 P1 (EOD discipline): after ``bist_close_time(date)`` (17:30 full
-        day, 12:30 half-day, holidays excluded) every still-open paper position
+        Faz 3 P1 (EOD discipline): after ``bist_eod_time(date)`` (the safe
+        post-auction boundary, half-day aware, holidays excluded) every
+        still-open paper position
         closes with reason ``EOD_CLOSE`` — same contract as
         ``SignalOutcomeTracker._is_eod``. ``now`` is injectable for tests;
         defaults to ``datetime.now(UTC)``.
@@ -639,7 +640,7 @@ class PaperTradeService:
     def _is_eod(self, now: datetime) -> bool:
         """Session-end check — identical contract to SignalOutcomeTracker._is_eod.
 
-        Uses market_calendar.bist_close_time (half-day aware) and excludes
+        Uses market_calendar.bist_eod_time (half-day aware) and excludes
         holidays/weekends. Any error degrades to "not EOD" (fail-open keeps the
         position under its normal stop/target contract).
         """
@@ -648,7 +649,7 @@ class PaperTradeService:
             d = local_now.date()
             if is_bist_holiday(d):
                 return False
-            return local_now.time() >= bist_close_time(d)
+            return local_now.time() >= bist_eod_time(d)
         except Exception:
             return False
 

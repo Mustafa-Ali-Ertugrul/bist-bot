@@ -1,9 +1,9 @@
 """Faz 3 P1/P2 tests: paper EOD close discipline + trailing stop.
 
-P1 contract (mirrors SignalOutcomeTracker._is_eod):
-- after bist_close_time(date) every open paper position closes with EOD_CLOSE
-- half-day dates close at 12:30 TR, holidays/weekends never trigger
-- before close time the position stays open
+ P1 contract (mirrors SignalOutcomeTracker._is_eod):
+ - at/after bist_eod_time(date) every open paper position closes with EOD_CLOSE
+ - half-day dates use the same safe post-auction boundary, holidays/weekends never trigger
+ - before the safe EOD boundary the position stays open
 
 P2 contract:
 - TRAILING_STOP_ENABLED=True ratchets an in-memory extreme seeded at entry
@@ -77,11 +77,11 @@ def _price_service(db, ticker: str, price: float, **kwargs) -> PaperTradeService
 
 
 def test_paper_eod_close_after_market_close():
-    """18:01 TR on a full trading day -> position closes with EOD_CLOSE (continuous close 18:00)."""
+    """At the safe post-auction boundary, the position closes with EOD_CLOSE."""
     db = MagicMock()
     db.get_open_paper_trades.return_value = [_make_trade()]
-    # 2026-08-20 is a Thursday; 15:01 UTC == 18:01 TR (after 18:00 close)
-    now = datetime(2026, 8, 20, 15, 1, tzinfo=UTC)
+    # 2026-08-20 is a Thursday; 15:12 UTC == 18:12 TR (safe EOD boundary).
+    now = datetime(2026, 8, 20, 15, 12, tzinfo=UTC)
     service = _price_service(db, "THYAO.IS", 104.0)  # between stop 95 / target 110
 
     service.update_open_trades(now=now)
@@ -95,12 +95,12 @@ def test_paper_eod_close_after_market_close():
     )
 
 
-def test_paper_eod_half_day_closes_at_1230():
-    """Known half-day date injected into the calendar -> closes at 13:01 TR (half-day close 13:00)."""
+def test_paper_eod_half_day_closes_at_safe_boundary():
+    """Known half-day date closes at the safe post-auction boundary."""
     db = MagicMock()
     db.get_open_paper_trades.return_value = [_make_trade()]
     half_day = datetime(2026, 8, 21, tzinfo=UTC).date()  # Friday test fixture date
-    now = datetime(2026, 8, 21, 10, 1, tzinfo=UTC)  # 13:01 TR
+    now = datetime(2026, 8, 21, 10, 12, tzinfo=UTC)  # 13:12 TR
     service = _price_service(db, "THYAO.IS", 104.0)
 
     monkey_half_day = pytest.MonkeyPatch()
@@ -120,10 +120,10 @@ def test_paper_eod_half_day_closes_at_1230():
 
 
 def test_paper_no_eod_before_market_close():
-    """17:29 TR -> position stays open (no close call)."""
+    """Before the safe EOD boundary, the position stays open."""
     db = MagicMock()
     db.get_open_paper_trades.return_value = [_make_trade()]
-    now = datetime(2026, 8, 20, 14, 29, tzinfo=UTC)  # 17:29 TR
+    now = datetime(2026, 8, 20, 15, 11, tzinfo=UTC)  # 18:11 TR
     service = _price_service(db, "THYAO.IS", 104.0)
 
     service.update_open_trades(now=now)
@@ -339,8 +339,8 @@ def test_scanner_close_positions_at_eod_closes_with_fetch_price(tmp_path):
         settings=cfg,
     )
 
-    # 18:05 TR Thursday — continuous trading closed, EOD window.
-    now = datetime(2026, 8, 20, 15, 5, tzinfo=UTC)
+    # 18:12 TR Thursday — safe post-auction EOD boundary.
+    now = datetime(2026, 8, 20, 15, 12, tzinfo=UTC)
     service.close_positions_at_eod(now=now)
 
     # Paper position closed with the FETCHED close price (104), not entry.
